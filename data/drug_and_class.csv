@@ -1,0 +1,25 @@
+drug,antibiotic_class
+Ampicillin,betalactam
+Cefoxitin,betalactam
+Ceftaroline,betalactam
+Ciprofloxacin,fluoroquinolone
+Clindamycin,lincosamide
+Daptomycin,peptide
+Erythromycin,macrolide
+Fosfomycin w/G6P,fosfomycin
+Fusidic Acid,fusidic acid
+Gentamicin,aminoglycoside
+Gentamicin-Syn,aminoglycoside
+Imipenem,betalactam
+Linezolid,oxazolidinone
+Moxifloxacin,fluoroquinolone
+Mupirocin High level,mupirocin
+Nitrofurantoin,nitrofuran
+Oxacillin,betalactam
+Penicillin G,betalactam
+Rifampin,rifamycin
+Teicoplanin,peptide
+Tetracycline,tetracycline
+Tigecycline,tetracycline
+Trimethoprim-Sulfamethoxazole,sulfonamide_diaminopyrimidine
+Vancomycin,peptide

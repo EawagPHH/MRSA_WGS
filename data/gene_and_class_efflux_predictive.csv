@@ -1,0 +1,40 @@
+arg,antibiotic_class,efflux_pump,predictive,rationale
+AAC(6')-Ie-APH(2'')-Ia,aminoglycoside,n,y,Acquired bifunctional aminoglycoside-modifying enzyme
+ANT(4')-Ib,aminoglycoside,n,y,Acquired aminoglycoside nucleotidyltransferase
+APH(3')-IIIa,aminoglycoside,n,y,Acquired aminoglycoside phosphotransferase
+ErmA,lincosamide_macrolide_streptogramin,n,y,"Acquired rRNA methylase, transposon borne; confers MLSb resistance"
+ErmC,lincosamide_macrolide_streptogramin,n,y,"Acquired rRNA methylase, usually plasmid borne; confers MLSb resistance"
+ErmT,lincosamide_macrolide_streptogramin,n,y,Acquired rRNA methylase; confers MLSb resistance
+PC1_beta-lactamase_(blaZ),betalactam,n,y,"Acquired beta-lactamase, usually plasmid or transposon borne; presence predicts penicillin resistance"
+SAT-4,nucleoside,n,y,"Acquired streptothricin acetyltransferase, typically co-located with aminoglycoside resistance genes"
+Staphylococcus_aureus_FosB,fosfomycin,n,n,Chromosomal fosfomycin thiol-transferase of S. aureus. 
+Staphylococcus_aureus_norA,fluoroquinolone,y,n,Core chromosomal MFS efflux pump of S. aureus; resistance requires over-expression via promoter or regulator mutations
+Staphylococcus_aureus_LmrS,phenicol_diaminopyrimidine_oxazolidinone_aminoglycoside_macrolide,y,n,Core chromosomal multidrug MFS efflux pump; present in nearly all S. aureus genomes including fully susceptible isolates
+aad(6),aminoglycoside,n,y,Acquired aminoglycoside adenylyltransferase
+arlR,fluoroquinolone,y,n,"Core chromosomal two-component response regulator; modulates efflux, not an acquired determinant"
+arlS,fluoroquinolone,y,n,"Core chromosomal two-component sensor kinase; modulates efflux, not an acquired determinant"
+dfrC,diaminopyrimidine,n,n,https://pmc.ncbi.nlm.nih.gov/articles/PMC2630608/#r2
+dfrG,diaminopyrimidine,n,y,Acquired trimethoprim-resistant dihydrofolate reductase
+fexA,phenicol,y,y,"Acquired phenicol exporter, plasmid or transposon borne"
+fusB,fusidic acid,n,y,"Acquired fusidic acid resistance protein, plasmid borne"
+fusC,fusidic acid,n,y,"Acquired fusidic acid resistance protein, carried on SCC elements"
+lnuA,lincosamide,n,y,Acquired lincosamide nucleotidyltransferase
+lsaE,streptogramin_lincosamide,n,y,Acquired ABC-F protein conferring lincosamide and streptogramin resistance
+mecA,betalactam,n,y,Acquired via SCCmec; presence defines methicillin resistance
+mecI,betalactam,n,y,SCCmec-encoded mec operon repressor; acquired with the cassette
+mecR1,betalactam,n,y,SCCmec-encoded mec operon signal transducer; acquired with the cassette
+mepA,tetracycline,y,n,Core chromosomal MATE efflux pump; resistance requires over-expression following mepR mutation
+mepR,tetracycline,y,n,"Core chromosomal repressor of mepA; resistance arises from loss-of-function mutation, not from presence"
+mgrA,betalactam_tetracycline_fluoroquinolone,y,n,"Core chromosomal global regulator controlling norA and other efflux pumps; resistance depends on mutation, not presence"
+mphC,macrolide,n,y,Acquired macrolide phosphotransferase
+msrA,streptogramin_macrolide,n,y,Acquired ABC-F macrolide and streptogramin resistance protein; mobile rather than chromosomal
+mupA,mupirocin,n,y,Acquired high-level mupirocin resistance isoleucyl-tRNA synthetase
+tet(38),tetracycline,y,n,Core chromosomal MFS efflux pump of S. aureus; present in nearly all genomes irrespective of tetracycline phenotype
+tet(K),tetracycline,n,y,Acquired plasmid-borne tetracycline efflux pump; tetracycline specific and variable between isolates
+tet(L),tetracycline,n,y,Acquired plasmid-borne tetracycline efflux pump; tetracycline specific and variable between isolates
+tetM,tetracycline,n,y,"Acquired ribosomal protection protein, transposon borne"
+gyrA_S84L,fluoroquinolone,n,y,QRDR substitution in DNA gyrase subunit A; target-site mutation detected by AMRFinderPlus
+parC_S80F,fluoroquinolone,n,y,QRDR substitution in topoisomerase IV subunit ParC (GrlA); target-site mutation detected by AMRFinderPlus
+parC_S80Y,fluoroquinolone,n,y,QRDR substitution in topoisomerase IV subunit ParC (GrlA); target-site mutation detected by AMRFinderPlus
+parC_E84K,fluoroquinolone,n,y,QRDR substitution in topoisomerase IV subunit ParC (GrlA); target-site mutation detected by AMRFinderPlus
+parC_E84G,fluoroquinolone,n,y,QRDR substitution in topoisomerase IV subunit ParC (GrlA); target-site mutation detected by AMRFinderPlus
