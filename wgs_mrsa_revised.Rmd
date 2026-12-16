@@ -1,0 +1,3704 @@
+---
+title: "Whole genome sequencing of methicillin-resistant <i>Staphylococcus aureus<i> in wastewater and clinical samples
+"
+author: "Julia Kamer and Sheena Conforti"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    df_print: paged
+    code_folding: hide  # or "show" if you want it open by default
+  bookdown::html_document2:
+    toc: true
+    toc_depth: 2
+    code_folding: hide  # hides code by default, adds toggle
+    number_sections: false
+    df_print: paged
+  pdf_document:
+    keep_tex: true
+---
+
+```{r setup, include=FALSE}
+# suppress warnings and messages to create neat final output
+knitr::opts_chunk$set(warning = FALSE, message = FALSE) 
+```
+
+------------------------------------------------------------------------
+
+# 1. Overview
+
+This R Markdown notebook documents the full analysis pipeline for the genomic diversity, antibiotic resistance gene content, virulence factor content, and phylogenetic relatedness of 115 methicillin-resistant *Staphylococcus aureus* (MRSA) isolates (89 clinical, 26 wastewater) from Switzerland, supporting the main manuscript and its supplementary material. Table/figure numbers below refer to the current final versions of the main text and supplementary material. The workflow includes:
+
+- Sequencing quality and isolate inclusion (Section 3): reconciles the per-sample sequencing/QC log into the final analysis set, reported in Table S5.
+
+- Genomic diversity (Section 4): sequence type (ST), SCCmec type, and spa type, and their combinations, characterized by source (Table S1, Table S6, Table S8, Table S9, Table S10). These counts, together with the cgSNP relatedness counts from Section 7, are compiled by hand into Table 1 of the main manuscript (see note below).
+
+- Antibiotic resistance genes, ARGs (Section 5): per-gene and per-class carriage, rarefaction-adjusted richness comparisons between sources, and multidrug resistance (Table S11, Table S12, Figure 2, Figure S3, Figure S4).
+
+- Virulence factor genes, VFs (Section 6): per-gene carriage including Panton-Valentine leukocidin (PVL) status (Table S16), and isolate-level category summaries. The resistance-class and median-ARG-count summaries from Section 5 and the VF category summary from Section 6 are compiled by hand into Table 2 of the main manuscript (see note below).
+
+- Genetic relatedness (Section 7): core-genome SNP (cgSNP)-based collapsing of identical isolates from the same sample (Table S2), and identification of closely related (≤15 cgSNP) isolate pairs within and between source compartments (isolate-pair counts feed Table 1; the pair-level listing is exported separately as TableSX).
+
+- Geographic context (Section 8): map of the six wastewater treatment plant (WWTP) catchment areas and the hospitals that contributed clinical isolates (Figure S1).
+
+## Figure and table index (revised manuscript)
+
+Numbering follows the order in which each item is first cited in the revised main text and supplementary material. The chunks are **not** in that order, because later outputs depend on objects built earlier.
+
+| Item | Content | Chunk |
+|------------------------|------------------------|------------------------|
+| Figure 1 | Phylogeny (built in iTOL, not here) | \- |
+| Figure 2 | ST-stratified resistance and virulence: (A) gene carriage by source, (B) genotypic vs phenotypic resistance by class, (C) virulence factors | `figure2A-data`, `fig2-panels`, `fig:figure2-combined` |
+| Table 1 | Genomic characteristics by source | `tableS1`, `tableS6`-`tableS10`, `table1_part3` |
+| Table 2 | Resistance and virulence summary by source | `tab2_part`, `tab2_part_predictive`, `tab2_part_phenotypic_class`, `virulence-summary-table` |
+| Figure S1 | WWTP catchment map | `fig:figureS1` |
+| Figure S2 | Diversity of ST and spa type as a function of sample size | `fig:figureS2` |
+| Figure S3 | ARGs and resistance classes per isolate, by source | `fig:figureS3` |
+| Figure S4 | Rarefaction of ARG richness | `fig:figureS4` |
+| Figure S5 | Phenotypic susceptibility by antimicrobial | `fig:figureS5` |
+| Figure S6 | Genotype-phenotype agreement by class | `fig:figureS6` |
+| Figure S7 | Per-isolate phenotype, ARG carriage and virulence factors | `figS7-build`, `fig:figureS7` |
+| Table S1 | Sampling locations and periods | `tableS1` |
+| Table S2 | Identical isolates collapsed | `tableS2` |
+| Table S3 | ARG to class assignment, with efflux and predictive flags | not generated here |
+| Table S4 | Presumptive MRSA colonies per WWTP | not generated here |
+| Table S5 | Sequencing and QC summary | `tableS5` |
+| Table S6 | ST distribution | `tableS6` |
+| Table S7 | Shannon and Simpson diversity indices | `tableS7-diversity` |
+| Table S8 | SCCmec distribution | `tableS8` |
+| Table S9 | spa type distribution | `tableS9` |
+| Table S10 | ST-SCCmec-spa combinations | `tableS10` |
+| Table S11 | Isolates by number of resistance classes | `tableS11` |
+| Table S12 | ARG distribution by source | `tableS12` |
+| Table S13 | Phenotypic susceptibility by antimicrobial | `tableS13-susceptibility` |
+| Table S14 | QRDR substitutions in gyrA and grlA (parC) | `tableS14-qrdr` |
+| Table S15 | Per-isolate genotype-phenotype concordance | `tabS15-concordance` |
+| Table S16 | Virulence factor gene distribution | `tableS16` |
+
+The chunk in Section 7.5 produces a working table of between-source isolate pairs that is not part of the submission.
+
+------------------------------------------------------------------------
+
+**Not generated by this code.** Table S3 (list of antimicrobial resistance genes and their associated antibiotic classes, from CARD) and Table S4 (number of presumptive MRSA isolates collected per WWTP by sampling date) are additional datasets assembled outside this pipeline; no chunk in this notebook produces them.
+
+**Table 1 and Table 2 are compiled, not generated, by a single chunk.** Table 1 (isolate/ST/SCCmec/spa counts plus cgSNP relatedness) draws on several non-contiguous chunks in Sections 4 and 7; Table 2 (resistance classes, ARG/class medians, and virulence factor categories) draws on non-contiguous chunks in Sections 5 and 6. Each contributing chunk is flagged in-line (e.g. "part of Table 1/2") where it occurs, and its output is a partial table, not the final published one.
+
+**Figure 1 (the phylogenetic tree) is not rendered by this notebook.** The tree itself is built externally in iTOL from the core-genome alignment and finished in Inkscape. This notebook does, however, generate the ST, SCCmec, spa, source, and PVL-positivity data used to annotate that tree, including the ≥80% identity, both-genes rule (Section 6.2) that determines which isolates receive the red PVL marker in Figure 1.
+
+------------------------------------------------------------------------
+
+# 2. Load packages
+
+Loads every package used downstream: tidyverse/dplyr/tidyr for data wrangling, kableExtra for table rendering, sf for the spatial data in Section 8, igraph for the isolate-pair network in Section 7, rstatix/FSA/ggsignif for the Mann-Whitney tests in Section 5, and ape/phangorn (retained for compatibility with earlier tree-adjacent steps, though the tree itself is built externally — see Section 1 Overview). Loaded up front so a missing dependency surfaces immediately rather than mid-pipeline.
+
+If not yet installed, install them using \`install.packages("package_name")\`.
+
+```{r load-packages, message=FALSE, warning=FALSE}
+library(ggplot2)
+library(dplyr)
+library(gridExtra)
+library(ggpubr)
+library(tidyr)
+library(seqinr)
+library(readr)
+library(ggthemes)
+library(patchwork)
+library(kableExtra)
+library(FSA)
+library(tibble)
+library(tidyverse)
+library(RColorBrewer)
+library(reshape2)
+library(igraph)
+library(phangorn)
+library(ape)
+library(readxl)
+library(pheatmap)
+library(rstatix)
+library(vegan)
+library(ggsignif)
+library(sf)
+library(stringr)
+library(ggspatial) 
+library(scales) 
+library(ggnewscale)  
+```
+
+------------------------------------------------------------------------
+
+# 3. Sequencing results
+
+Reconciles the raw per-sample sequencing/QC log with the final isolate set, producing the accounting (Table S5) for why 115 of the 117 candidate isolates were retained in the final analysis.
+
+## 3.1 Load data
+
+Reads the per-sample QC/sequencing log (batch, contamination flag, coverage, assembly quality, final-tree inclusion) that every count in this section is derived from.
+
+```{r load-sequencing, warning=FALSE, error=FALSE, eval=TRUE}
+sequencing <- read.csv("data/sequencing.csv", header =TRUE)
+```
+
+## 3.2 Sequencing output summary (tabS5)
+
+Collapses the per-sample log into the isolate-level counts reported in Table S5 (totals by source, tree inclusion, exclusion reasons, negative controls) — the QC accounting behind the final n = 115 analysis set used everywhere else in this notebook.
+
+```{r tableS5, warning=FALSE, message=FALSE, eval=TRUE}
+# STEP 0: Standardize naming
+sequencing <- sequencing %>%
+  mutate(
+    Batch = str_trim(Batch),
+    source = case_when(source == "clinical" ~ "clinics", TRUE ~ source)
+  )
+
+# STEP 1: Filter and deduplicate only ESBL-E. coli samples
+mrsa <- sequencing %>%
+  filter(sample_type == "mrsa") %>%
+  select(Sample, Batch, source, Contamination, low_coverage, low_quality_assembly, Final.tree) %>%
+  distinct()
+
+# STEP 2: Per-sample summary
+mrsa_summary <- mrsa %>%
+  group_by(Sample) %>%
+  summarise(
+    Contamination_flag = any(Contamination == "yes"),
+    low_coverage_flag = any(low_coverage == "yes"),
+    low_quality_flag = any(low_quality_assembly == "yes"),
+    any_clean = any(Contamination == "no" & low_coverage == "no" & low_quality_assembly == "no"),
+    in_final_tree = any(Final.tree == "yes"),
+    source = first(source),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    excluded = !any_clean,
+    exclusion_reason = case_when(
+      excluded & Contamination_flag ~ "Due to contamination",
+      excluded & low_coverage_flag ~ "Due to low coverage",
+      excluded & low_quality_flag ~ "Due to low assembly quality",
+      TRUE ~ NA_character_
+    )
+  )
+
+# STEP 3: Summary counts
+total_n <- nrow(mrsa_summary)
+
+total_by_source <- mrsa_summary %>%
+  dplyr::count(source) %>%
+  rename(total = n)
+
+final_tree_by_source <- mrsa_summary %>%
+  filter(in_final_tree) %>%
+  dplyr::count(source) %>%
+  rename(in_final_tree = n)
+
+excluded_total <- mrsa_summary %>%
+  filter(excluded) %>%
+  nrow()
+
+excluded_by_reason <- mrsa_summary %>%
+  filter(excluded) %>%
+  dplyr::count(exclusion_reason) %>%
+  rename(reason = exclusion_reason, n = n)
+
+# STEP 4: QC samples by type and batch (correct strain-level)
+neg_controls <- sequencing %>%
+  filter(sample_type == "negative_control") %>%
+  dplyr::count(Batch) %>%
+  rename(n_neg_controls = n)
+
+# Count specific strain types
+count_strain_batch <- function(strain_name) {
+  sequencing %>%
+    filter(sample_type == strain_name) %>%
+    dplyr::count(Batch) %>%
+    complete(Batch = c("batch1", "batch2"), fill = list(n = 0)) %>%
+    pull(n)
+}
+
+# Individual strain counts by batch
+ecoli1_b1 <- count_strain_batch("ecoli_control_strain1")[1]
+ecoli2_b1 <- count_strain_batch("ecoli_control_strain2")[1]
+
+
+# STEP 5: Resequencing outcomes
+low_cov_batch1 <- sequencing %>%
+  filter(sample_type == "esblecoli", low_coverage == "yes", Batch == "batch1") %>%
+  pull(Sample) %>%
+  unique()
+
+rescued_in_batch2 <- sequencing %>%
+  filter(sample_type == "esblecoli", Batch == "batch2", Sample %in% low_cov_batch1,
+         low_coverage == "no", Contamination == "no", low_quality_assembly == "no") %>%
+  pull(Sample) %>%
+  unique()
+
+failed_both_batches <- setdiff(low_cov_batch1, rescued_in_batch2)
+
+# Safe accessor helper
+get_count <- function(df, var, value) {
+  result <- df %>% filter({{ var }} == value) %>% pull(2)
+  if (length(result) == 0) return(0) else return(result)
+}
+
+# STEP 6: Build final summary table
+tableS5 <- tibble(
+  Category = c(
+    "Total unique MRSA isolates",
+    "From wastewater",
+    "From clinics",
+    "Included in final tree (total)",
+    "Included in final tree (wastewater)",
+    "Included in final tree (clinics)",
+    "Excluded from final tree (total)",
+    "Exclusion due to contamination",
+    "Exclusion due to low coverage",
+    "Exclusion due to low assembly quality",
+    "AE negative control samples",
+    "E. coli strain1",
+    "E. coli strain2"
+  ),
+  N = c(
+    total_n,
+    get_count(total_by_source, source, "wastewater"),
+    get_count(total_by_source, source, "clinics"),
+    sum(mrsa_summary$in_final_tree),
+    get_count(final_tree_by_source, source, "wastewater"),
+    get_count(final_tree_by_source, source, "clinics"),
+    excluded_total,
+    get_count(excluded_by_reason, reason, "Due to contamination"),
+    get_count(excluded_by_reason, reason, "Due to low coverage"),
+    get_count(excluded_by_reason, reason, "Due to low assembly quality"),
+    get_count(neg_controls, Batch, "batch1"),
+    ecoli1_b1, ecoli2_b1
+  )
+)
+
+tableS5$N[is.na(tableS5$N)] <- 0
+
+# STEP 7: Display
+tableS5 %>%
+  kable(
+    format = "html",
+    longtable = TRUE,
+    booktabs = TRUE,
+    caption = "Table S5: Comprehensive summary of MRSA sequencing outcomes, quality filtering, and control types by strain."
+  ) %>%
+  kable_styling(
+    latex_options = c("hold_position", "repeat_header"),
+    full_width = FALSE,
+    position = "center"
+  )
+
+# Save the final sequencing summary table
+#Tablewrite.csv(tableS5, "./tables/TableS5.csv", row.names = FALSE)
+```
+
+------------------------------------------------------------------------
+
+# 4. MRSA diversity
+
+Characterizes the genomic diversity of the final isolate set — sequence type, SCCmec type, spa type, and their combinations — stratified by source. These tables (Table S1, S6-S9) supply the isolate/ST/SCCmec/spa counts that are compiled by hand into Table 1 of the main manuscript (see Section 1 Overview).
+
+## 4.1 Load metadata
+
+Loads the per-isolate metadata table (source, location, dates, ST/SCCmec/spa calls) that every table in this section is built from.
+
+```{r upload-metadata, warning=FALSE, message=FALSE, eval=TRUE}
+sample_metadata <- read.csv("data/sample_annotations.csv", header=TRUE)
+```
+
+## 4.2 Sample summary (tabS1)
+
+Produces Table S1: sampling location and collection-period range by source, establishing where and when isolates were collected.
+
+```{r tableS1, eval=TRUE}
+# Table S1: Sampling locations and collection period
+tableS1 <- sample_metadata %>%
+  group_by(Source, Location) %>%
+  summarise(
+    `No. isolates` = n(),
+    `First sample` = min(as.Date(Date, format = "%d_%m_%Y"), na.rm = TRUE),
+    `Last sample` = max(as.Date(Date, format = "%d_%m_%Y"), na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Source, Location)
+
+# Display Table S1
+tableS1 %>%
+  kable(
+    format = "html",
+    longtable = TRUE,
+    booktabs = TRUE,
+    escape = FALSE,
+    caption = paste0(
+      "Table S1: Sampling locations and collection period of methicillin-resistant ",
+      "<i>Staphylococcus aureus</i> (MRSA) isolates included in this study. ",
+      "The table reports the number of isolates recovered from each source and location, ",
+      "together with the first and last sampling dates."
+    )
+  ) %>%
+  kable_styling(
+    latex_options = c("hold_position", "repeat_header"),
+    full_width = FALSE,
+    position = "center"
+  )
+
+# Save to file
+#write.csv(tableS1, "./tables/TableS1.csv", row.names = FALSE)
+```
+
+## 4.3 Sequence type (ST) diversity (tabS6)
+
+Produces Table S6: the ST distribution overall and by source, the primary measure of clonal diversity referenced in the Results.
+
+```{r tableS6, message=FALSE, warning=FALSE, eval=TRUE}
+# Count total isolates per source for denominator
+source_totals <- sample_metadata %>%
+  filter(ST != "", ST != "failed") %>%
+  dplyr::count(Source, name = "total_n") %>%
+  pivot_wider(names_from = Source, values_from = total_n)
+
+total_n <- nrow(sample_metadata %>% filter(ST != "", ST != "failed"))
+
+# Generate Table S6: Sequence type distribution by source
+tableS6 <- sample_metadata %>%
+  filter(!is.na(ST), ST != "failed") %>%
+  group_by(ST) %>%
+  dplyr::summarise(
+    total = n(),
+    clinical = sum(Source == "clinics"),
+    wastewater = sum(Source == "wastewater"),
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(
+    percent_total = round(100 * total / total_n, 1),
+    percent_clinical = round(100 * clinical / source_totals$clinics, 1),
+    percent_wastewater = round(100 * wastewater / source_totals$wastewater, 1),
+    `Number (percentage %) of total isolates` = paste0(total, " (", percent_total, "%)"),
+    `Number (percentage %) of clinical isolates` = paste0(clinical, " (", percent_clinical, "%)"),
+    `Number (percentage %) of wastewater isolates` = paste0(wastewater, " (", percent_wastewater, "%)")
+  ) %>%
+  arrange(desc(total)) %>%
+  select(
+    SequenceType = ST,
+    `Number (percentage %) of total isolates`,
+    `Number (percentage %) of clinical isolates`,
+    `Number (percentage %) of wastewater isolates`,
+  )
+
+# Display Table S6
+tableS6 %>%
+  kable(
+    format = "html",
+    longtable = TRUE,
+    booktabs = TRUE,
+    escape = FALSE,
+    caption = "Table S6: Distribution of methicillin-resistant <i>Staphylococcus aureus</i>  (MRSA) isolates by sequence type (ST), identified by the analysis of seven housekeeping genes of the multilocus sequence typing (MLST) Achtman scheme using MLST v.2.16.1 (https://github.com/tseemann/mlst). The table includes the number and percentage of isolates for each ST. Two new STs were assigned after submission to PubMLST, namely ST 12727 and ST 12728."
+  ) %>%
+  kable_styling(
+    latex_options = c("hold_position", "repeat_header"),
+    full_width = FALSE,
+    position = "center"
+  )
+
+# Save to file
+#write.csv(tableS6, "./tables/TableS6.csv", row.names = FALSE)
+```
+
+## 4.4 SCCmec diversity (tabS8)
+
+Produces Table S8: SCCmec type distribution by source, used together with ST and spa type to characterize strain background. (Renumbered from the original duplicate "4.2" heading to keep subsection numbers sequential.)
+
+```{r tableS8, warning=FALSE, message=FALSE, eval=TRUE}
+# Table S8 generation
+tableS8 <- sample_metadata %>%
+  filter(SCCmec != "", SCCmec != "failed") %>%
+  group_by(SCCmec) %>%
+  summarise(
+    total = n(),
+    clinical = sum(Source == "clinics"),
+    wastewater = sum(Source == "wastewater"),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    percent_total = round(100 * total / total_n, 1),
+    percent_clinical = round(100 * clinical / source_totals$clinics, 1),
+    percent_wastewater = round(100 * wastewater / source_totals$wastewater, 1),
+    `Number (percentage %) of total isolates` = paste0(total, " (", percent_total, "%)"),
+    `Number (percentage %) of clinical isolates` = paste0(clinical, " (", percent_clinical, "%)"),
+    `Number (percentage %) of wastewater isolates` = paste0(wastewater, " (", percent_wastewater, "%)")
+  ) %>%
+  select(
+    SCCmec,
+    `Number (percentage %) of total isolates`,
+    `Number (percentage %) of clinical isolates`,
+    `Number (percentage %) of wastewater isolates`,
+  ) %>%
+  arrange(SCCmec)
+
+# Display Table S8
+tableS8 %>%
+  kable(
+    format = "html",
+    longtable = TRUE,
+    booktabs = TRUE,
+    escape = FALSE,
+    caption = "Table S8: Distribution of methicillin-resistant <i>Staphylococcus aureus</i>  (MRSA) isolates by SCCmec type, stratified by source. SCCmec types not determined are assigned na."
+  ) %>%
+  kable_styling(
+    latex_options = c("hold_position", "repeat_header"),
+    full_width = FALSE,
+    position = "center"
+  )
+
+# Save to file
+#write.csv(tableS8, "./tables/TableS8.csv", row.names = FALSE)
+
+```
+
+## 4.5 spa diversity (tabS9)
+
+Produces Table S9: spa type distribution by source, the finer-resolution typing marker used to identify shared clones between clinical and wastewater isolates. (Renumbered from the original duplicate "4.3" heading.)
+
+```{r tableS9, warning=FALSE, message=FALSE, eval=TRUE}
+# Table S9 generation
+tableS9 <- sample_metadata %>%
+  filter(spa != "", spa != "failed") %>%
+  group_by(spa) %>%
+  summarise(
+    total = n(),
+    clinical = sum(Source == "clinics"),
+    wastewater = sum(Source == "wastewater"),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    percent_total = round(100 * total / total_n, 1),
+    percent_clinical = round(100 * clinical / source_totals$clinics, 1),
+    percent_wastewater = round(100 * wastewater / source_totals$wastewater, 1),
+    `Number (percentage %) of total isolates` = paste0(total, " (", percent_total, "%)"),
+    `Number (percentage %) of clinical isolates` = paste0(clinical, " (", percent_clinical, "%)"),
+    `Number (percentage %) of wastewater isolates` = paste0(wastewater, " (", percent_wastewater, "%)")
+  ) %>%
+  select(
+    spa,
+    `Number (percentage %) of total isolates`,
+    `Number (percentage %) of clinical isolates`,
+    `Number (percentage %) of wastewater isolates`,
+  ) %>%
+  arrange(spa)
+
+# Display Table S9
+tableS9 %>%
+  kable(
+    format = "html",
+    longtable = TRUE,
+    booktabs = TRUE,
+    escape = FALSE,
+    caption = "Table S9: Distribution of methicillin-resistant Staphylococcus aureus (MRSA) isolates by spa type, stratified by source. Spa types not determined by either method (WGS or Sanger) are assigned na."
+  ) %>%
+  kable_styling(
+    latex_options = c("hold_position", "repeat_header"),
+    full_width = FALSE,
+    position = "center"
+  )
+
+# Save to file
+#write.csv(tableS9, "./tables/TableS9.csv", row.names = FALSE)
+```
+
+## 4.6 ST-SCCmec-spa combinations (tabS10)
+
+Produces Table S10: the count of unique ST-SCCmec-spa combinations, summarizing how much of the observed diversity reflects distinct genetic backgrounds versus repeated clones. (Renumbered to follow 4.5 sequentially.)
+
+```{r tableS10, eval=TRUE}
+# Denominators: all isolates, including those with undefined types
+n_all_total      <- nrow(sample_metadata)
+n_all_clinics    <- sum(sample_metadata$Source == "clinics")
+n_all_wastewater <- sum(sample_metadata$Source == "wastewater")
+
+# Generate the table of all fully assigned ST-SCCmec-spa combinations
+tableS10 <- sample_metadata %>%
+  # Convert variables to character and remove surrounding spaces
+  mutate(
+    ST = trimws(as.character(ST)),
+    SCCmec = trimws(as.character(SCCmec)),
+    spa = trimws(as.character(spa))
+  ) %>%
+  
+  # Exclude isolates where at least one assignment is missing or recorded as "NA"
+  filter(
+    !is.na(ST),
+    !is.na(SCCmec),
+    !is.na(spa),
+    ST != "",
+    SCCmec != "",
+    spa != "",
+    !tolower(ST) %in% c("na", "n/a"),
+    !tolower(SCCmec) %in% c("na", "n/a"),
+    !tolower(spa) %in% c("na", "n/a")
+  ) %>%
+  
+  # Create the combined genotype
+  mutate(
+    combination = paste(ST, SCCmec, spa, sep = "-")
+  ) %>%
+  
+  # Count isolates by combination and source
+  dplyr::count(combination, Source, name = "n") %>%
+  
+  # Create separate columns for clinical and wastewater isolates
+  pivot_wider(
+    names_from = Source,
+    values_from = n,
+    values_fill = 0
+  ) %>%
+  
+  # Calculate totals and percentages among all isolates (typed and untyped)
+  mutate(
+    total = clinics + wastewater,
+    total_percent = round(100 * total / n_all_total, 1),
+    clinical_percent = round(100 * clinics / n_all_clinics, 1),
+    wastewater_percent = round(100 * wastewater / n_all_wastewater, 1),
+    total_display = paste0(total, " (", total_percent, "%)"),
+    clinical_display = paste0(clinics, " (", clinical_percent, "%)"),
+    wastewater_display = paste0(wastewater, " (", wastewater_percent, "%)")
+  ) %>%
+  
+  # Sort and retain final display columns
+  arrange(desc(total), combination) %>%
+  select(
+    `ST-SCCmec-spa combination` = combination,
+    `Total isolates, n (%)` = total_display,
+    `Clinical isolates, n (%)` = clinical_display,
+    `Wastewater isolates, n (%)` = wastewater_display
+  )
+
+# Count the number of distinct fully assigned combinations
+n_combinations <- nrow(tableS10)
+
+# Display the table
+tableS10 %>%
+  kable(
+    format = "html",
+    booktabs = TRUE,
+    align = c("l", "c", "c", "c"),
+    caption = paste0(
+      "Table S10: Distribution of ",
+      n_combinations,
+      " unique ST-SCCmec-spa combinations among MRSA isolates. Isolates with an undefined SCCmec or spa type were not assigned a combination but are included in the denominators (",
+      n_all_total, " overall, ", n_all_clinics, " clinical, ", n_all_wastewater,
+      " wastewater), so percentages within each column do not sum to 100%."
+    )
+  ) %>%
+  kable_styling(
+    full_width = FALSE,
+    bootstrap_options = c("striped", "condensed")
+  )
+
+#Save the table
+#write.csv(tableS10,"./tables/TableS10.csv", row.names = FALSE)
+```
+
+------------------------------------------------------------------------
+
+# 5. Antibiotic Resistant Genes (ARGs)
+
+Characterizes antimicrobial resistance gene content: which ARGs are present, how many/which resistance classes they confer, multidrug resistance status, and whether wastewater and clinical isolates differ. Feeds Table 2, Figure 2, Figure S3, Figure S4, Table S11, and Table S12.
+
+## 5.1 Load ARGs data
+
+Loads the raw Abricate ARG hits per isolate and the gene-to-antibiotic-class lookup table used to translate individual genes into resistance classes.
+
+```{r import-args-data, message=FALSE, warning=FALSE, eval=TRUE}
+arg_data <- read.delim("data/args_abricate.txt", header = TRUE, check.names = FALSE)
+arg_qrdr <- read.csv("data/amrfinder_qrdr_by_isolate.csv")
+arg_class <- read.csv("data/gene_and_class_efflux_predictive.csv", header =TRUE)
+```
+
+## 5.2 Format ARGs data
+
+Cleans sample identifiers and joins in Source/Sample_date so ARG presence can be linked back to the same per-isolate metadata used in Section 4.
+
+```{r format-args-data, message=FALSE, warning=FALSE, eval=TRUE}
+
+# Rename the first column to "Sample"
+colnames(arg_data)[1] <- "Sample"
+
+# Extract the clean sample names (between last "/" and first "_")
+arg_data$Sample <- gsub("^.*/|_.*$", "", arg_data$Sample)
+
+# Replace "." with NA in gene columns to handle missing values
+arg_data[arg_data == "."] <- NA
+
+#Replace sampling names 
+arg_data <- arg_data %>%
+  rename(Sample_ID = Sample) %>% 
+  left_join(
+    sample_metadata %>% select(Sample_ID, Source, Sample_date),
+    by = "Sample_ID"
+  ) %>%
+  rename(Sample = Sample_date) %>%  
+  relocate(Sample, Source) %>%      
+  select(-Sample_ID)        
+
+# QRDR substitutions, coded like the abricate hits (100 = detected, NA = not)
+# so they flow through every later chunk as ordinary gene columns
+arg_data <- arg_data %>%
+  left_join(
+    arg_qrdr %>%
+      select(Sample = Sample_date, gyrA_S84L, parC_S80F, parC_S80Y, parC_E84K, parC_E84G) %>%
+      mutate(across(-Sample, ~ if_else(.x == 1, "100", NA_character_))),
+    by = "Sample"
+  )
+
+#Download arg data to compile with total annotations table
+#write.csv(arg_data, "./tables/arg_per_isolate.csv", row.names = FALSE)
+
+#Replace column names
+arg_class <- arg_class %>%
+  rename(Gene = arg, Class = antibiotic_class, "Efflux pump" = efflux_pump, "Predictive for AMR" = predictive)
+
+# QRDR substitutions: target-site mutations, not transferable genes
+qrdr_mutations <- c("gyrA_S84L", "parC_S80F", "parC_S80Y", "parC_E84K", "parC_E84G")
+
+# Display labels for antimicrobial classes, shared by every table and figure
+class_labels <- c(
+  "aminoglycoside"    = "Aminoglycosides",
+  "betalactam"        = "Beta-lactams",
+  "diaminopyrimidine" = "Diaminopyrimidines",
+  "fluoroquinolone"   = "Fluoroquinolones",
+  "fosfomycin"        = "Fosfomycin",
+  "fusidic acid"      = "Fusidic acid",
+  "lincosamide"       = "Lincosamides",
+  "macrolide"         = "Macrolides",
+  "mupirocin"         = "Mupirocin",
+  "nitrofuran"        = "Nitrofurans",
+  "nucleoside"        = "Nucleosides",
+  "oxazolidinone"     = "Oxazolidinones",
+  "peptide"           = "Peptides",
+  "phenicol"          = "Phenicols",
+  "rifamycin"         = "Rifamycins",
+  "streptogramin"     = "Streptogramins",
+  "sulfonamide"       = "Sulfonamides",
+  "tetracycline"      = "Tetracyclines",
+  "sulfonamide_diaminopyrimidine" = "Sulfonamides /\ndiaminopyrimidines"
+)
+
+# Source colours, shared by every figure
+custom_colors_friendly <- c("clinics" = "#CC79A7", "wastewater" = "#56B4E9")
+
+#Optional save
+#write.csv(arg_class, "./tables/TableS3.csv", row.names=FALSE)
+```
+
+## 5.3 Antibiotic Resistant Genes
+
+Groups the four analyses that describe ARG burden and its relationship to source: per-gene frequencies (Table S12), rarefaction-adjusted richness comparisons (Figure S4), and the resistance-class summary that is one of three chunks compiled into Table 2. (Renumbered from "5.4" to close the gap left by the missing "5.3" in the original numbering.)
+
+### 5.3.1 Count genes in isolates by source (tabS12)
+
+Produces Table S12: the carriage frequency of every individual ARG, overall and by source — the most granular resistance-gene inventory reported.
+
+```{r tableS12, message=FALSE, warning=FALSE, eval=TRUE}
+# ARG frequency summaries overall and by source
+# Total number of isolates
+total_isolates <- nrow(arg_data)
+
+# ARG columns only
+arg_gene_cols <- setdiff(
+  colnames(arg_data),
+  c("Sample", "Source", "NUM_FOUND")
+)
+
+# Number of unique ARGs detected overall and by source
+# unique determinants detected, overall and restricted to the informative set
+informative_genes <- arg_class %>%
+  filter(tolower(trimws(.data[[grep("predictive", names(arg_class), ignore.case = TRUE, value = TRUE)]]))
+         %in% c("y", "yes", "true")) %>%
+  pull(Gene)
+
+n_unique_args_informative <- arg_data %>%
+  select(any_of(intersect(arg_gene_cols, informative_genes))) %>%
+  summarise(across(everything(), ~ any(!is.na(.)))) %>%
+  unlist() %>% sum()
+
+n_unique_args_overall <- arg_data %>%
+  select(all_of(arg_gene_cols)) %>%
+  summarise(across(everything(), ~ any(!is.na(.)))) %>%
+  unlist() %>%
+  sum()
+
+n_unique_args_clinical <- arg_data %>%
+  filter(Source == "clinics") %>%
+  select(all_of(arg_gene_cols)) %>%
+  summarise(across(everything(), ~ any(!is.na(.)))) %>%
+  unlist() %>%
+  sum()
+
+n_unique_args_wastewater <- arg_data %>%
+  filter(Source == "wastewater") %>%
+  select(all_of(arg_gene_cols)) %>%
+  summarise(across(everything(), ~ any(!is.na(.)))) %>%
+  unlist() %>%
+  sum()
+
+# 1) Overall ARG summary for downstream analyses
+gene_counts <- arg_data %>%
+  summarise(
+    across(
+      all_of(arg_gene_cols),
+      ~ sum(!is.na(.))
+    )
+  )
+
+gene_percentages <- gene_counts / total_isolates * 100
+
+gene_arg_summary <- tibble(
+  Gene = colnames(gene_counts),
+  Count = as.numeric(gene_counts[1, ]),
+  Percentage = as.numeric(gene_percentages[1, ])
+) %>%
+  arrange(desc(Percentage)) %>%
+  select(Gene, Count, Percentage)
+
+# 2) ARG summary table overall and by source, n (%)
+tableS12 <- arg_data %>%
+  pivot_longer(
+    cols = all_of(arg_gene_cols),
+    names_to = "Gene",
+    values_to = "Present"
+  ) %>%
+  group_by(Gene) %>%
+  summarise(
+    total_n = sum(!is.na(Present)),
+    clinical_n = sum(Source == "clinics" & !is.na(Present)),
+    wastewater_n = sum(Source == "wastewater" & !is.na(Present)),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `Overall isolates, n (%)` = paste0(
+      total_n,
+      " (",
+      round(100 * total_n / nrow(arg_data), 1),
+      "%)"
+    ),
+    `Clinical isolates, n (%)` = paste0(
+      clinical_n,
+      " (",
+      round(100 * clinical_n / sum(arg_data$Source == "clinics"), 1),
+      "%)"
+    ),
+    `Wastewater isolates, n (%)` = paste0(
+      wastewater_n,
+      " (",
+      round(100 * wastewater_n / sum(arg_data$Source == "wastewater"), 1),
+      "%)"
+    )
+  ) %>%
+  arrange(desc(total_n), Gene) %>%
+  select(
+    Gene,
+    `Overall isolates, n (%)`,
+    `Clinical isolates, n (%)`,
+    `Wastewater isolates, n (%)`
+  )
+
+tableS12 %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Table S12: Distribution of antimicrobial resistance genes (ARGs) among MRSA isolates recovered from clinical and wastewater sources. Values indicate the number and percentage of isolates carrying each ARG, overall and stratified by source. ARGs were identified using the Comprehensive Antibiotic Resistance Database (CARD, accessed 12 November 2026), and substitutions in the quinolone resistance-determining regions (QRDR) were identified using AMRFinderPlus v4.2.7 (database version 2026-10-29.1). The column 'predictive for AMR' indicates whether the gene or substitution was classified as predictive of a resistant phenotype, according to the criteria given in Table S3."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+
+#Optional Save
+#write.csv(tableS12, "./tables/TableS12.csv", row.names = FALSE)
+
+# 3) Long-format ARG summary by source for plotting
+gene_counts_by_source <- arg_data %>%
+  select(Source, all_of(arg_gene_cols)) %>%
+  group_by(Source) %>%
+  summarise(
+    across(
+      all_of(arg_gene_cols),
+      ~ sum(!is.na(.)),
+      .names = "{col}"
+    ),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = -Source,
+    names_to = "Gene",
+    values_to = "Positive_Samples"
+  ) %>%
+  left_join(
+    arg_class,
+    by = "Gene"
+  ) %>%
+  mutate(
+    Gene = recode(
+      Gene,
+      "PC1_beta-lactamase_(blaZ)" = "blaZ",
+      "Staphylococcus_aureus_FosB" = "fosB",
+      "Staphylococcus_aureus_norA" = "norA",
+      "Staphylococcus_aureus_LmrS" = "lmrS"
+    )
+  ) %>%
+  left_join(
+    arg_data %>%
+      dplyr::count(Source, name = "n_isolates"),
+    by = "Source"
+  ) %>%
+  mutate(
+    Proportion = Positive_Samples / n_isolates * 100,
+    Proportion = ifelse(
+      Proportion >= 0.1,
+      round(Proportion, 1),
+      round(Proportion, 2)
+    ),
+    Result = paste0(
+      Positive_Samples,
+      "; ",
+      Proportion,
+      "%"
+    )
+  ) %>%
+  group_by(Gene) %>%
+  filter(any(Positive_Samples > 0)) %>%
+  ungroup()
+
+# 4) Wide table with same output as before
+table_arg <- gene_counts_by_source %>%
+  select(Source, Gene, Result) %>%
+  pivot_wider(
+    names_from = Source,
+    values_from = Result
+  )
+
+colnames(table_arg) <- gsub("_", " ", colnames(table_arg))
+colnames(table_arg)[-1] <- paste0(
+  colnames(table_arg)[-1],
+  " (n; %)"
+)
+```
+
+### 5.3.2 Rarefaction ARG richness by source
+
+Subsamples the larger clinical isolate set down to the wastewater sample size (n = 26) across 10,000 iterations, so ARG richness can be compared fairly between sources despite the sample-size imbalance.
+
+```{r arg-rarefaction, message=FALSE, warning=FALSE, eval=TRUE}
+# Rarefaction of ARG richness by source
+set.seed(123)
+
+# Number of isolates in each source
+n_wastewater <- sum(arg_data$Source == "wastewater")
+n_clinical <- sum(arg_data$Source == "clinics")
+
+# ARG matrix only
+arg_cols <- setdiff(
+  colnames(arg_data),
+  c("Sample", "Source", "NUM_FOUND", qrdr_mutations)
+)
+
+# Wastewater observed richness
+ww_data <- arg_data %>%
+  filter(Source == "wastewater")
+
+ww_richness <- ww_data %>%
+  select(all_of(arg_cols)) %>%
+  summarise(across(everything(), ~ any(!is.na(.)))) %>%
+  unlist() %>%
+  sum()
+
+# Clinical observed richness
+clinical_data <- arg_data %>%
+  filter(Source == "clinics")
+
+clinical_richness <- clinical_data %>%
+  select(all_of(arg_cols)) %>%
+  summarise(across(everything(), ~ any(!is.na(.)))) %>%
+  unlist() %>%
+  sum()
+
+# Rarefy clinical isolates to wastewater sample size
+n_iter <- 10000
+
+clinical_rarefied <- replicate(
+  n_iter,
+  {
+    sampled <- clinical_data %>%
+      slice_sample(n = n_wastewater)
+
+    sampled %>%
+      select(all_of(arg_cols)) %>%
+      summarise(across(everything(), ~ any(!is.na(.)))) %>%
+      unlist() %>%
+      sum()
+  }
+)
+
+clinical_rarefied_summary <- tibble(
+  observed_clinical = clinical_richness,
+  observed_wastewater = ww_richness,
+  rarefied_median = median(clinical_rarefied),
+  rarefied_mean = mean(clinical_rarefied),
+  lower_95CI = quantile(clinical_rarefied, 0.025),
+  upper_95CI = quantile(clinical_rarefied, 0.975)
+)
+
+clinical_rarefied_summary
+
+# Rarefaction summary table
+rarefaction_table <- tibble(
+  Comparison = c(
+    "Clinical isolates (observed)",
+    "Wastewater isolates (observed)",
+    paste0(
+      "Clinical isolates rarefied to wastewater sample size (n = ",
+      n_wastewater,
+      ")"
+    )
+  ),
+  `Unique ARGs` = c(
+    clinical_richness,
+    ww_richness,
+    paste0(
+      round(median(clinical_rarefied), 1),
+      " (95% CI ",
+      quantile(clinical_rarefied, 0.025),
+      "–",
+      quantile(clinical_rarefied, 0.975),
+      ")"
+    )
+  )
+)
+
+rarefaction_table %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Rarefaction analysis of ARG richness. Clinical isolates (n = ",
+      n_clinical,
+      ") were randomly subsampled to match the number of wastewater isolates (n = ",
+      n_wastewater,
+      ") across ",
+      format(n_iter, big.mark = ","),
+      " iterations. Values represent the number of unique ARGs detected."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+```
+
+### 5.3.3 Rarefaction Plot
+
+Renders Figure S4: the rarefaction distribution, showing whether the observed wastewater ARG richness falls inside or outside the range expected from clinical isolates of the same sample size.
+
+```{r fig:figureS4, fig.cap = "Figure S4: Rarefaction analysis of unique antimicrobial resistance genes (ARGs) detected among clinical MRSA isolates. To account for differences in sample size between sources, 26 clinical isolates, matching the number of wastewater isolates, were randomly subsampled across 10,000 iterations and the number of unique ARGs recounted. The distribution of the resampled values is shown with the observed wastewater richness for comparison.", fig.height=4.5, fig.width=6.5, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+
+rarefaction_plot_data <- tibble(
+  unique_args = clinical_rarefied
+)
+
+figureS4 <- ggplot(
+  rarefaction_plot_data,
+  aes(x = unique_args)
+) +
+  geom_histogram(
+    binwidth = 1,
+    fill = "grey80",
+    color = "black"
+  ) +
+  geom_vline(
+    xintercept = ww_richness,
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+ annotate(
+  "text",
+  x = ww_richness - 0.5,
+  y = Inf,
+  label = paste0(
+    "Observed among\nwastewater isolates\n(n = ",
+    n_wastewater,
+    "): ",
+    ww_richness,
+    " ARGs"
+  ),
+  hjust = 1,
+  vjust = 1.5,
+  size = 5
+)+
+labs(
+  x = "Number of unique ARGs detected among 26 randomly \nselected clinical isolates",
+  y = "Rarefaction iterations"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text = element_text(
+      color = "black",
+      size = 12
+    ),
+    axis.title = element_text(
+      color = "black",
+      size = 14
+    ),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+print(figureS4)
+
+#ggsave("./figures/FigureS4.pdf",plot = figureS4,width = 11.69,height = 8.47,units = "in")
+```
+
+### 5.3.4 Isolates resistant to all classes (tab2_part)
+
+Produces the resistance-class n (%) breakdown that is part 1 of 3 of the chunks compiled into Table 2 of the main manuscript (see Section 1 Overview). This chunks consider all the genes identified in the genomes by CARD database. However, it does not discern between genes predictive of conferring resistance and genes that are intrinsic in the S. aureus genome.
+
+```{r tab2_part, warning=FALSE, eval=TRUE, message=FALSE}
+arg_data_long_all_classes <- arg_data %>%
+  pivot_longer(
+    cols = -c(Sample, Source, NUM_FOUND),
+    names_to = "Gene",
+    values_to = "Present"
+  ) %>%
+  filter(!is.na(Present)) %>%
+  left_join(arg_class, by = "Gene") %>%
+  separate_rows(Class, sep = "_") %>%
+  filter(!is.na(Class))
+
+isolates_per_source <- arg_data %>%
+  dplyr::count(Source, name = "n_isolates") %>%
+  deframe()
+
+n_total <- nrow(arg_data)
+
+tab2_part <- arg_data_long_all_classes %>%
+  distinct(Sample, Source, Class) %>%
+  group_by(Class) %>%
+  summarise(
+    total_n = n_distinct(Sample),
+    clinical_n = n_distinct(Sample[Source == "clinics"]),
+    wastewater_n = n_distinct(Sample[Source == "wastewater"]),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `Total isolates, n (%)` = paste0(
+      total_n, " (", round(100 * total_n / n_total, 1), "%)"
+    ),
+    `Clinical isolates, n (%)` = paste0(
+      clinical_n, " (", round(100 * clinical_n / isolates_per_source["clinics"], 1), "%)"
+    ),
+    `Wastewater isolates, n (%)` = paste0(
+      wastewater_n, " (", round(100 * wastewater_n / isolates_per_source["wastewater"], 1), "%)"
+    )
+  ) %>%
+  mutate(
+    `Drug class` = recode(Class, !!!class_labels)
+  ) %>%
+  select(
+    `Drug class`,
+    `Total isolates, n (%)`,
+    `Clinical isolates, n (%)`,
+    `Wastewater isolates, n (%)`
+  ) %>%
+  arrange(desc(as.numeric(gsub(" .*", "", `Total isolates, n (%)`))))
+
+tab2_part %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Table 2 (part 1 of 3): Distribution of MRSA isolates by antimicrobial resistance class inferred from ARGs detected in the sequencing data, overall and by source. Feeds the resistance-class rows of Table 2 in the main manuscript; see Section 1 Overview."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+
+# Optional export
+#write.csv(tab2_part, "./tables/tab2_part.csv", row.names = FALSE)
+```
+
+### 5.3.5 Isolates resistant to classes based only on AMR predictive genes (tab2_part)
+
+This chunk produces the same table as the above chunk, but considers only the genes considered predictive to confer resistance, and not the intrinsic genes in the S. aureus genome. n = 10 genes were excluded, including *S. aureus fosB, S. aureus norA, S. aureus LmrS, arlR, arlS, dfrC, mepA, mepR, mgrA, tet(38)*.
+
+```{r tab2_part_predictive, warning=FALSE, eval=TRUE, message=FALSE}
+# column name tolerates "Predictive for AMR" or "Predictive.for.AMR"
+pred_col <- grep("predictive", names(arg_class), ignore.case = TRUE, value = TRUE)
+stopifnot(length(pred_col) == 1)
+
+arg_data_long_predictive <- arg_data %>%
+  pivot_longer(
+    cols = -c(Sample, Source, NUM_FOUND),
+    names_to = "Gene",
+    values_to = "Present"
+  ) %>%
+  filter(!is.na(Present)) %>%
+  left_join(arg_class, by = "Gene") %>%
+  filter(tolower(trimws(.data[[pred_col]])) %in% c("y", "yes", "true")) %>%
+  separate_rows(Class, sep = "_") %>%
+  filter(!is.na(Class))
+
+tab2_part_predictive <- arg_data_long_predictive %>%
+  distinct(Sample, Source, Class) %>%
+  group_by(Class) %>%
+  summarise(
+    total_n = n_distinct(Sample),
+    clinical_n = n_distinct(Sample[Source == "clinics"]),
+    wastewater_n = n_distinct(Sample[Source == "wastewater"]),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `Total isolates, n (%)` = paste0(
+      total_n, " (", round(100 * total_n / n_total, 1), "%)"
+    ),
+    `Clinical isolates, n (%)` = paste0(
+      clinical_n, " (", round(100 * clinical_n / isolates_per_source["clinics"], 1), "%)"
+    ),
+    `Wastewater isolates, n (%)` = paste0(
+      wastewater_n, " (", round(100 * wastewater_n / isolates_per_source["wastewater"], 1), "%)"
+    )
+  ) %>%
+  mutate(
+    `Drug class` = recode(Class, !!!class_labels)
+  ) %>%
+  select(
+    `Drug class`,
+    `Total isolates, n (%)`,
+    `Clinical isolates, n (%)`,
+    `Wastewater isolates, n (%)`
+  ) %>%
+  arrange(desc(as.numeric(gsub(" .*", "", `Total isolates, n (%)`))))
+
+tab2_part_predictive %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Table 2 (part 1 of 3, acquired determinants): Distribution of MRSA isolates by ",
+      "antimicrobial resistance class, restricted to genes whose presence is informative ",
+      "about phenotype, overall and by source. Core chromosomal genes of S. aureus, whose ",
+      "contribution to resistance depends on expression rather than presence, were excluded ",
+      "(see Table S3). Percentages use the total number of isolates in each source as the ",
+      "denominator, so classes for which no isolate carries a predictive gene do not appear."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+
+# Optional export
+#write.csv(tab2_part_predictive, "./tables/tab2_part_predictive.csv", row.names = FALSE)
+```
+
+## 5.4 Gene carriage by source, prepared for Figure 2A
+
+Prepares the per-gene carriage proportions plotted as panel A of the combined Figure 2 (Section 10.5), restricted to genes whose presence is informative about phenotype. The former standalone Figure 2 has been removed.
+
+```{r figure2A-data, message=FALSE, warning=FALSE, eval=TRUE}
+# column name tolerates "Predictive for AMR" or "Predictive.for.AMR"
+pred_col <- grep("predictive", names(gene_counts_by_source), ignore.case = TRUE, value = TRUE)
+stopifnot(length(pred_col) == 1)
+
+gene_counts_by_source_all <- gene_counts_by_source %>%
+  filter(!is.na(Class)) %>%
+  filter(tolower(trimws(.data[[pred_col]])) %in% c("y", "yes", "true")) %>%
+  separate_rows(Class, sep = "_") %>%
+  mutate(
+    Class = recode(trimws(Class), !!!class_labels),
+    Gene  = recode(Gene, "AAC(6')-Ie-APH(2'')-Ia" = "AAC(6')-APH(2'')*")
+  ) %>%
+  distinct(Source, Gene, Class, .keep_all = TRUE)   # one bar per gene per panel
+
+# genes ordered by their highest carriage, beta-lactams panel first then alphabetical
+gene_counts_by_source_all <- gene_counts_by_source_all %>%
+  mutate(
+    Gene  = fct_reorder(Gene, Proportion, .fun = max, .desc = TRUE),
+    Class = factor(Class, levels = c("Beta-lactams",
+                                     setdiff(sort(unique(Class)), "Beta-lactams")))
+  ) %>%
+  droplevels()
+
+```
+
+## 5.5 Abundance of antimicrobial resistance determinants (figS3)
+
+Renders Figure S3 and runs the Mann-Whitney U tests comparing ARG counts and resistance-class counts between sources, quantifying whether the visual difference in Figure 2 is statistically supported. (Renumbered to follow 5.4 sequentially.)
+
+```{r fig:figureS3, fig.cap = "Figure S3: Number of antimicrobial resistance genes (ARGs) and antibiotic resistance classes detected in clinical and wastewater MRSA isolates. Resistance to an antibiotic class was defined as the presence of at least one gene whose presence is informative about phenotype and that is associated with resistance to that class (Table S3). Differences between sources were tested with the Mann-Whitney U test.", fig.height=8.47, fig.width=11.69, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+# Prepare long-format ARG data
+arg_data_long_for_counts <- arg_data %>%
+  pivot_longer(
+    cols = -c(Sample, Source, NUM_FOUND),
+    names_to = "Gene",
+    values_to = "Present"
+  ) %>%
+  filter(!is.na(Present)) %>%
+  left_join(
+    arg_class,
+    by = "Gene"
+  ) %>%
+  # restricted to determinants whose presence is informative about phenotype, so
+  # that the per-isolate counts match the rest of Table 2 and are not inflated by
+  # core chromosomal genes (reviewer comments 1.7 and 1.9)
+  filter(tolower(trimws(.data[[pred_col]])) %in% c("y", "yes", "true")) %>%
+  separate_rows(Class, sep = "_") %>%
+  filter(!is.na(Class)) %>%
+  mutate(Class = recode(trimws(Class), !!!class_labels))
+
+# Count ARGs per isolate
+arg_counts <- arg_data_long_for_counts %>%
+  distinct(
+    Sample,
+    Source,
+    Gene
+  ) %>%
+  group_by(
+    Sample,
+    Source
+  ) %>%
+  summarise(
+    ARGs = n(),
+    .groups = "drop"
+  )
+
+# Count antibiotic classes per isolate
+# Excludes efflux pumps
+ab_class_counts <- arg_data_long_for_counts %>%
+  filter(Class != "Efflux pumps") %>%
+  distinct(
+    Sample,
+    Source,
+    Class
+  ) %>%
+  group_by(
+    Sample,
+    Source
+  ) %>%
+  summarise(
+    AB_classes = n(),
+    .groups = "drop"
+  )
+
+# Merge counts
+counts_summary <- arg_counts %>%
+  left_join(
+    ab_class_counts,
+    by = c("Sample", "Source")
+  )
+
+# Reshape for plotting
+counts_long <- counts_summary %>%
+  pivot_longer(
+    cols = c(ARGs, AB_classes),
+    names_to = "Measure",
+    values_to = "Count"
+  ) %>%
+  mutate(
+    Measure = recode(
+      Measure,
+      ARGs = "Antimicrobial resistance genes",
+      AB_classes = "Antibiotic classes"
+    )
+  )
+
+# Statistical tests
+stat_arg_source <- wilcox.test(
+  Count ~ Source,
+  data = counts_long %>%
+    filter(
+      Measure == "Antimicrobial resistance genes"
+    )
+)
+
+stat_ab_source <- wilcox.test(
+  Count ~ Source,
+  data = counts_long %>%
+    filter(
+      Measure == "Antibiotic classes"
+    )
+)
+
+# P-value labels
+pval_labels <- tibble(
+  Measure = c(
+    "Antimicrobial resistance genes",
+    "Antibiotic classes"
+  ),
+  label = c(
+    paste0(
+      "Mann-Whitney U test: p = ",
+      signif(stat_arg_source$p.value, 2)
+    ),
+    paste0(
+      "Mann-Whitney U test: p = ",
+      signif(stat_ab_source$p.value, 2)
+    )
+  )
+)
+
+label_positions <- counts_long %>%
+  group_by(Measure) %>%
+  summarise(
+    x = 0.65,
+    y = max(Count, na.rm = TRUE) * 1.08,
+    .groups = "drop"
+  ) %>%
+  left_join(
+    pval_labels,
+    by = "Measure"
+  )
+
+# Plot
+figureS3 <- ggplot(
+  counts_long,
+  aes(
+    x = Source,
+    y = Count,
+    fill = Source
+  )
+) +
+  geom_boxplot(
+    fill = NA,
+    color = "black",
+    outlier.shape = NA,
+    linewidth = 0.7
+  ) +
+  geom_jitter(
+    aes(color = Source),
+    width = 0.18,
+    height = 0,
+    alpha = 0.75,
+    size = 4
+  ) +
+  geom_text(
+    data = label_positions,
+    aes(
+      x = x,
+      y = y,
+      label = label
+    ),
+    inherit.aes = FALSE,
+    hjust = 0,
+    vjust = 1,
+    size = 6
+  ) +
+  scale_color_manual(
+    values = custom_colors_friendly,
+    name = "Source"
+  ) +
+  scale_fill_manual(
+    values = custom_colors_friendly,
+    guide = "none"
+  ) +
+  facet_wrap(
+    ~ Measure,
+    scales = "free_y"
+  ) +
+  scale_y_continuous(
+    expand = expansion(
+      mult = c(0.05, 0.20)
+    )
+  ) +
+  labs(
+    title = "",
+    x = NULL,
+    y = "Number of antibiotic classes/ARGs"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(
+      color = "black",
+      size = 20,
+      angle = 45,
+      hjust = 1
+    ),
+    axis.text.y = element_text(
+      color = "black",
+      size = 18
+    ),
+    axis.title.y = element_text(
+      size = 22,
+      color = "black"
+    ),
+    strip.text = element_text(
+      size = 22,
+      face = "bold",
+      color = "black"
+    ),
+    strip.background = element_rect(
+      fill = "white",
+      color = "black"
+    ),
+    legend.position = "none",
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+print(figureS3)
+
+#ggsave("./figures/FigureS3.pdf",plot = figureS3,width = 11.69,height = 8.27,units = "in")
+
+# Summary statistics for Figure S3, added to table 2 in main text
+figureS3_summary <- counts_summary %>%
+  pivot_longer(
+    cols = c(ARGs, AB_classes),
+    names_to = "Measure",
+    values_to = "Count"
+  ) %>%
+  mutate(
+    Measure = recode(
+      Measure,
+      ARGs = "Antimicrobial resistance genes",
+      AB_classes = "Antibiotic classes"
+    )
+  ) %>%
+  group_by(Measure, Source) %>%
+  summarise(
+    Median = median(Count),
+    Q1 = quantile(Count, 0.25),
+    Q3 = quantile(Count, 0.75),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `Median (IQR)` = paste0(
+      Median,
+      " (",
+      Q1,
+      "–",
+      Q3,
+      ")"
+    )
+  ) %>%
+  select(
+    Measure,
+    Source,
+    `Median (IQR)`
+  ) %>%
+  pivot_wider(
+    names_from = Source,
+    values_from = `Median (IQR)`
+  )
+
+# Overall values
+overall_summary <- counts_summary %>%
+  pivot_longer(
+    cols = c(ARGs, AB_classes),
+    names_to = "Measure",
+    values_to = "Count"
+  ) %>%
+  mutate(
+    Measure = recode(
+      Measure,
+      ARGs = "Antimicrobial resistance genes",
+      AB_classes = "Antibiotic classes"
+    )
+  ) %>%
+  group_by(Measure) %>%
+  summarise(
+    Median = median(Count),
+    Q1 = quantile(Count, 0.25),
+    Q3 = quantile(Count, 0.75),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Overall = paste0(
+      Median,
+      " (",
+      Q1,
+      "–",
+      Q3,
+      ")"
+    )
+  ) %>%
+  select(
+    Measure,
+    Overall
+  )
+
+figureS3_summary <- overall_summary %>%
+  left_join(
+    figureS3_summary,
+    by = "Measure"
+  )
+
+figureS3_summary %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    
+    caption = "Table 2 (part 2 of 3): Median number of antimicrobial resistance genes (ARGs) and antibiotic resistance classes detected per MRSA isolate overall and by source. Values are reported as median (IQR). Feeds the ARG/class median rows of Table 2 in the main manuscript; see Section 1 Overview."
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+```
+
+## 5.6 Multidrug resistance (tabS11)
+
+Produces Table S11: the distribution of isolates by number of resistance classes carried, and the overall MDR (≥3 classes) rate, considering only the genes predictive of AMR.
+
+```{r tableS11, message=FALSE, warning=FALSE, eval=TRUE}
+# MDR summary by number of antibiotic classes per isolate, counting only genes whose presence is informative about phenotype
+pred_col <- grep("predictive", names(arg_class), ignore.case = TRUE, value = TRUE)
+stopifnot(length(pred_col) == 1)
+
+# Long-format ARG data, one row per isolate x gene x class.The predictive filter is applied before splitting the compound class labels, so a multi-class gene is kept or dropped in all of its classes at once.
+arg_data_long_mdr <- arg_data %>%
+  pivot_longer(
+    cols = -c(Sample, Source, NUM_FOUND),
+    names_to = "Gene",
+    values_to = "Present"
+  ) %>%
+  filter(!is.na(Present)) %>%
+  left_join(arg_class, by = "Gene") %>%
+  filter(tolower(trimws(.data[[pred_col]])) %in% c("y", "yes", "true")) %>%
+  separate_rows(Class, sep = "_") %>%
+  filter(!is.na(Class), Class != "")
+
+# Number of unique classes per isolate
+mdr_counts <- arg_data_long_mdr %>%
+  distinct(Sample, Source, Class) %>%
+  group_by(Sample, Source) %>%
+  summarise(`Number of drug classes` = n(), .groups = "drop")
+
+# Add isolates with zero detected classes
+mdr_counts <- arg_data %>%
+  distinct(Sample, Source) %>%
+  left_join(mdr_counts, by = c("Sample", "Source")) %>%
+  mutate(
+    `Number of drug classes` = coalesce(`Number of drug classes`, 0L)
+  )
+
+# Denominators
+n_total_mdr  <- nrow(mdr_counts)
+n_clinics    <- sum(mdr_counts$Source == "clinics")
+n_wastewater <- sum(mdr_counts$Source == "wastewater")
+
+# Helper for n (%) formatting
+format_n_pct <- function(n, denom) {
+  paste0(n, " (", round(100 * n / denom, 1), "%)")
+}
+
+# Rows: one per number of classes
+mdr_summary <- mdr_counts %>%
+  group_by(`Number of drug classes`) %>%
+  summarise(
+    overall_n    = n(),
+    clinics_n    = sum(Source == "clinics"),
+    wastewater_n = sum(Source == "wastewater"),
+    .groups = "drop"
+  ) %>%
+  arrange(`Number of drug classes`) %>%
+  mutate(
+    `Number of drug classes`     = as.character(`Number of drug classes`),
+    `Overall isolates, n (%)`    = format_n_pct(overall_n, n_total_mdr),
+    `Clinical isolates, n (%)`   = format_n_pct(clinics_n, n_clinics),
+    `Wastewater isolates, n (%)` = format_n_pct(wastewater_n, n_wastewater)
+  ) %>%
+  select(
+    `Number of drug classes`,
+    `Overall isolates, n (%)`,
+    `Clinical isolates, n (%)`,
+    `Wastewater isolates, n (%)`
+  )
+
+# MDR (>=3 classes) row
+mdr_3plus <- mdr_counts %>%
+  summarise(
+    overall_n    = sum(`Number of drug classes` >= 3),
+    clinics_n    = sum(Source == "clinics"    & `Number of drug classes` >= 3),
+    wastewater_n = sum(Source == "wastewater" & `Number of drug classes` >= 3)
+  ) %>%
+  mutate(
+    `Number of drug classes`     = "MDR (\u22653 classes)",
+    `Overall isolates, n (%)`    = format_n_pct(overall_n, n_total_mdr),
+    `Clinical isolates, n (%)`   = format_n_pct(clinics_n, n_clinics),
+    `Wastewater isolates, n (%)` = format_n_pct(wastewater_n, n_wastewater)
+  ) %>%
+  select(
+    `Number of drug classes`,
+    `Overall isolates, n (%)`,
+    `Clinical isolates, n (%)`,
+    `Wastewater isolates, n (%)`
+  )
+
+# Final table
+tableS11 <- bind_rows(mdr_summary, mdr_3plus)
+
+tableS11 %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Table S11 (genotypic part): Distribution of MRSA isolates by number of antimicrobial resistance classes inferred from the ARGs detected, counting only genes whose presence is informative about phenotype (Table S3). These columns are merged with the phenotypic ones in Section 10.2.1 to give the final Table S11."
+    )
+  ) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left")
+
+# Optional export
+#write.csv(tableS11, "./tables/TableS11.csv", row.names = FALSE)
+```
+
+# 6. Virulence Factor Genes (VFs)
+
+Characterizes virulence factor gene carriage, most importantly Panton-Valentine leukocidin (PVL) status, which also determines the red-dot markers added to Figure 1. Feeds Table S16 and part of Table 2.
+
+## 6.1 Load and format data
+
+Loads the raw Abricate virulence-factor hits per isolate and assigns each gene to a predefined VF category (PVL, enterotoxins, exfoliative toxins, other) used throughout this section.
+
+```{r vfs-clean-analysis, message=FALSE, warning=FALSE, eval=TRUE}
+# Load and format VF data
+vf_data <- read.delim(
+  "data/vfs_abricate.txt",
+  header = TRUE,
+  check.names = FALSE
+)
+
+colnames(vf_data)[1] <- "Sample"
+
+vf_data$Sample <- gsub("^.*/|_.*$", "", vf_data$Sample)
+vf_data[vf_data == "."] <- NA
+
+vf_data <- vf_data %>%
+  rename(Sample_ID = Sample) %>%
+  left_join(
+    sample_metadata %>%
+      select(Sample_ID, Source, Sample_date),
+    by = "Sample_ID"
+  ) %>%
+  rename(Sample = Sample_date) %>%
+  relocate(Sample, Source) %>%
+  select(-Sample_ID) %>%
+  filter(!is.na(Sample), !is.na(Source))
+
+# Define VF categories
+known_vf_categories <- tibble(
+  Gene = c(
+    "lukF-PV",
+    "lukS-PV",
+    "sea",
+    "seb",
+    "sec",
+    "sed",
+    "seh",
+    "selk",
+    "sell",
+    "selq",
+    "hly/hla",
+    "hlb",
+    "hld",
+    "hlgA",
+    "hlgB",
+    "hlgC",
+    "eta",
+    "etb",
+    "spa"
+  ),
+  `VF category` = c(
+    rep("Panton-Valentine leukocidin", 2),
+    rep("Staphylococcal enterotoxins", 8),
+    rep("Hemolysins", 6),
+    rep("Exfoliative toxins", 2),
+    "Staphylococcal protein A"
+  )
+)
+
+# Identify all VF gene columns
+vf_gene_cols <- setdiff(
+  colnames(vf_data),
+  c("Sample", "Source", "NUM_FOUND")
+)
+
+# Assign predefined categories; all other genes become "Other virulence factors"
+vf_categories <- tibble(
+  Gene = vf_gene_cols
+) %>%
+  left_join(
+    known_vf_categories,
+    by = "Gene"
+  ) %>%
+  mutate(
+    `VF category` = ifelse(
+      is.na(`VF category`),
+      "Other virulence factors",
+      `VF category`
+    )
+  )
+```
+
+## 6.2 All genes (tabS16)
+
+Produces Table S16: carriage of every individual virulence factor gene, including the combined lukF-PV + lukS-PV PVL-positive row (≥80% identity for both genes), the same ≥80%-identity, both-genes rule used to decide which isolates receive the red PVL marker in Figure 1.
+
+```{r tableS16, eval=TRUE, message=FALSE}
+# Long-format VF data
+vf_long <- vf_data %>%
+  select(Sample, Source, all_of(vf_gene_cols)) %>%
+  pivot_longer(
+    cols = all_of(vf_gene_cols),
+    names_to = "Gene",
+    values_to = "Value"
+  ) %>%
+  mutate(
+    Identity = suppressWarnings(
+      as.numeric(str_split(Value, ";", simplify = TRUE)[, 1])
+    ),
+    Present = !is.na(Identity) & Identity >= 80
+  ) %>%
+  left_join(
+    vf_categories,
+    by = "Gene"
+  )
+
+# Denominators
+isolates_per_source <- vf_data %>%
+  distinct(Sample, Source) %>%
+  dplyr::count(Source, name = "n") %>%
+  deframe()
+
+n_clinical <- as.numeric(isolates_per_source["clinics"])
+n_wastewater <- as.numeric(isolates_per_source["wastewater"])
+n_total <- n_clinical + n_wastewater
+
+format_n_pct <- function(n, denom) {
+  paste0(
+    n,
+    "/",
+    denom,
+    " (",
+    round(100 * n / denom, 1),
+    "%)"
+  )
+}
+
+# Supplementary VF gene table
+category_order <- c(
+  "Panton-Valentine leukocidin",
+  "Staphylococcal enterotoxins",
+  "Hemolysins",
+  "Exfoliative toxins",
+  "Staphylococcal protein A",
+  "Other virulence factors"
+)
+
+vf_gene_summary <- vf_long %>%
+  group_by(`VF category`, Gene) %>%
+  summarise(
+    overall_n = sum(Present, na.rm = TRUE),
+    clinical_n = sum(Source == "clinics" & Present, na.rm = TRUE),
+    wastewater_n = sum(Source == "wastewater" & Present, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `VF category` = factor(`VF category`, levels = category_order),
+    `Overall isolates, n/N (%)` = format_n_pct(overall_n, n_total),
+    `Clinical isolates, n/N (%)` = format_n_pct(clinical_n, n_clinical),
+    `Wastewater isolates, n/N (%)` = format_n_pct(wastewater_n, n_wastewater)
+  ) %>%
+  arrange(`VF category`, desc(overall_n), Gene) %>%
+  select(
+    `VF category`,
+    Gene,
+    `Overall isolates, n/N (%)`,
+    `Clinical isolates, n/N (%)`,
+    `Wastewater isolates, n/N (%)`
+  )
+
+# Add PVL-positive row: isolates carrying both lukF-PV and lukS-PV
+pvl_both_summary <- vf_long %>%
+  filter(Gene %in% c("lukF-PV", "lukS-PV")) %>%
+  group_by(Sample, Source) %>%
+  summarise(
+    PVL_positive = all(Present),
+    .groups = "drop"
+  ) %>%
+  summarise(
+    overall_n = sum(PVL_positive, na.rm = TRUE),
+    clinical_n = sum(Source == "clinics" & PVL_positive, na.rm = TRUE),
+    wastewater_n = sum(Source == "wastewater" & PVL_positive, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `VF category` = factor(
+      "Panton-Valentine leukocidin",
+      levels = category_order
+    ),
+    Gene = "lukF-PV + lukS-PV",
+    `Overall isolates, n/N (%)` = format_n_pct(overall_n, n_total),
+    `Clinical isolates, n/N (%)` = format_n_pct(clinical_n, n_clinical),
+    `Wastewater isolates, n/N (%)` = format_n_pct(wastewater_n, n_wastewater)
+  ) %>%
+  select(
+    `VF category`,
+    Gene,
+    `Overall isolates, n/N (%)`,
+    `Clinical isolates, n/N (%)`,
+    `Wastewater isolates, n/N (%)`
+  )
+
+tableS16 <- bind_rows(
+  pvl_both_summary,
+  vf_gene_summary
+) %>%
+  arrange(`VF category`, desc(Gene == "lukF-PV + lukS-PV"), Gene)
+
+# Display table
+tableS16 %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Table S16: Distribution of virulence factor genes among MRSA isolates. Values indicate the number and percentage of isolates carrying each gene and are reported as n/N (%), where N is the number of isolates within the corresponding category. Genes were considered present when sequence identity was at least 80%."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+
+# Optional export
+#write.csv(tableS16, "./tables/TableS16.csv", row.names = FALSE)
+```
+
+## 6.3 Major categories
+
+Collapses the gene-level results into isolate-level positivity per VF category (PVL, enterotoxins, exfoliative toxins, spa) — part 3 of 3 of the chunks compiled into Table 2 of the main manuscript (see Section 1 Overview). (Renumbered from the original duplicate "6.2" heading.)
+
+```{r virulence-summary-table, message=FALSE, warning=FALSE, eval=TRUE}
+# Virulence summary table for main manuscript (part of Table 2)
+# PVL (both genes present)
+pvl_summary <- vf_data %>%
+  mutate(
+    lukF = as.numeric(str_split(`lukF-PV`, ";", simplify = TRUE)[,1]),
+    lukS = as.numeric(str_split(`lukS-PV`, ";", simplify = TRUE)[,1]),
+    Positive = !is.na(lukF) &
+      !is.na(lukS) &
+      lukF >= 80 &
+      lukS >= 80
+  )
+
+# Enterotoxins
+enterotoxin_genes <- c(
+  "sea", "seb", "sec", "sed",
+  "seh", "selk", "sell", "selq"
+)
+
+enterotoxin_summary <- vf_data %>%
+  mutate(
+    Positive = apply(
+      select(., all_of(enterotoxin_genes)),
+      1,
+      function(x) {
+        any(
+          suppressWarnings(
+            as.numeric(
+              str_split(x, ";", simplify = TRUE)[,1]
+            )
+          ) >= 80,
+          na.rm = TRUE
+        )
+      }
+    )
+  )
+
+# Exfoliative toxins
+exfoliative_summary <- vf_data %>%
+  mutate(
+    eta_present = suppressWarnings(
+      as.numeric(str_split(eta, ";", simplify = TRUE)[,1])
+    ) >= 80,
+    etb_present = suppressWarnings(
+      as.numeric(str_split(etb, ";", simplify = TRUE)[,1])
+    ) >= 80,
+    Positive = eta_present | etb_present
+  )
+
+# tsst-1 (added in revision, reviewer comment 1.11)
+tsst_summary <- vf_data %>%
+  mutate(
+    Positive =
+      suppressWarnings(
+        as.numeric(str_split(`tsst-1`, ";", simplify = TRUE)[,1])
+      ) >= 80
+  )
+
+# spa
+spa_summary <- vf_data %>%
+  mutate(
+    Positive =
+      suppressWarnings(
+        as.numeric(str_split(spa, ";", simplify = TRUE)[,1])
+      ) >= 80
+  )
+
+# Helper function
+summarise_trait <- function(data, trait_name) {
+
+  overall_n <- sum(data$Positive, na.rm = TRUE)
+
+  clinical_n <- sum(
+    data$Source == "clinics" &
+      data$Positive,
+    na.rm = TRUE
+  )
+
+  wastewater_n <- sum(
+    data$Source == "wastewater" &
+      data$Positive,
+    na.rm = TRUE
+  )
+
+  tibble(
+    Characteristic = trait_name,
+    Overall = paste0(
+      overall_n, "/", n_total,
+      " (",
+      round(100 * overall_n / n_total, 1),
+      "%)"
+    ),
+    Clinical = paste0(
+      clinical_n, "/", n_clinical,
+      " (",
+      round(100 * clinical_n / n_clinical, 1),
+      "%)"
+    ),
+    Wastewater = paste0(
+      wastewater_n, "/", n_wastewater,
+      " (",
+      round(100 * wastewater_n / n_wastewater, 1),
+      "%)"
+    )
+  )
+}
+
+virulence_summary_table <- bind_rows(
+  summarise_trait(
+    pvl_summary,
+    "PVL positive (lukF-PV + lukS-PV)"
+  ),
+  summarise_trait(
+    enterotoxin_summary,
+    "≥1 enterotoxin gene"
+  ),
+  summarise_trait(
+    exfoliative_summary,
+    "Exfoliative toxin positive (eta/etb)"
+  ),
+  summarise_trait(
+    tsst_summary,
+    "tsst-1 positive"
+  ),
+  summarise_trait(
+    spa_summary,
+    "spa positive"
+  )
+)
+
+virulence_summary_table %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    caption = paste0(
+      "Table 2 (part 3 of 3): Distribution of major virulence determinants (PVL, enterotoxins, exfoliative toxins, tsst-1, spa) among MRSA isolates. ",
+      "Values are reported as n/N (%), where N is the number of isolates within ",
+      "the corresponding category. Genes were considered present when sequence ",
+      "identity was ≥80%. Feeds the virulence-factor rows of Table 2 in the main manuscript; see Section 1 Overview."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left"
+  )
+```
+
+# 7. Genetic similarity SNPs
+
+Uses the core-genome SNP distance matrix to identify near-identical and closely related isolate pairs, both to remove technical replicates of the same sample and to flag likely transmission-linked pairs across source compartments. Feeds Table S2, Table 1, and TableSX.
+
+## 7.1 Load SNPs data
+
+Loads the pairwise, recombination-masked core-genome SNP distance matrix underlying every comparison in this section.
+
+```{r data-snp, warning=FALSE, message=FALSE, eval=TRUE}
+snps_data <- read.table("data/distances_no_recomb.tab", header = TRUE, sep = "\t", check.names = FALSE)
+```
+
+## 7.2 Format SNP matrix using metadata
+
+Relabels the distance matrix's technical sample IDs with the human-readable Sample_date identifiers used elsewhere, so downstream pair lists are directly interpretable.
+
+```{r rename-data-snp, warning=FALSE, message=FALSE, eval=TRUE}
+# Create a lookup vector from Sample_ID to Sample
+name_lookup <- setNames(sample_metadata$Sample_date, sample_metadata$Sample_ID)
+
+# Extract the matrix from snps_data and set row/column names
+distance_matrix <- as.matrix(snps_data[,-1])  # remove first column
+rownames(distance_matrix) <- snps_data[[1]]
+
+colnames(distance_matrix) <- snps_data[[1]]
+
+clean_names <- sub("_[0-9]+$", "", rownames(distance_matrix))
+rownames(distance_matrix) <- clean_names
+colnames(distance_matrix) <- clean_names
+
+# Rename rows and columns using the lookup
+new_names <- name_lookup[rownames(distance_matrix)]
+
+# Check for any unmatched names
+if (any(is.na(new_names))) {
+  warning("Some Sample_IDs from SNP matrix were not found in sample_metadata!")
+}
+
+# Assign new names
+rownames(distance_matrix) <- new_names
+colnames(distance_matrix) <- new_names
+```
+
+## 7.3 Collapse identical sequences from the same sample (tabS2)
+
+Identifies isolates with 0 cgSNPs recovered from the same sample and collapses each group to a single representative, producing Table S2 — this avoids double-counting technical replicates as independent isolates in every other analysis in this notebook.
+
+Refined logic for defining isolates collected from the "same sample" (per source):
+
+| Source     | **Rule for grouping isolates**                        |
+|------------|-------------------------------------------------------|
+| wastewater | Use `Location + Date + Source_detailed`               |
+| clinics    | Each isolate is from a different sample → no grouping |
+
+```{r tableS2, warning=FALSE, message=FALSE, eval=TRUE}
+# Define Sample_Group using refined rules
+sample_metadata <- sample_metadata %>%
+  mutate(Sample_Group = case_when(
+    Source == "wastewater" ~ paste(Location, Date, Source_detailed, sep = "_"),
+    TRUE ~ Sample  # for clinical and non-replicate animal isolates
+  ))
+
+# Create lookup for sample groups
+sample_groups <- sample_metadata$Sample_Group
+names(sample_groups) <- sample_metadata$Sample
+
+# Convert SNP matrix to long format and filter identical (0 SNP) pairs
+distance_long <- melt(as.matrix(distance_matrix), varnames = c("Isolate1", "Isolate2"), value.name = "SNPs") %>%
+  filter(Isolate1 != Isolate2 & SNPs == 0)
+
+# Add group info and keep pairs from same group
+identical_pairs <- distance_long %>%
+  mutate(Group1 = sample_groups[Isolate1],
+         Group2 = sample_groups[Isolate2]) %>%
+  filter(Group1 == Group2)
+
+# Create undirected graph of identical isolate pairs
+edges <- identical_pairs[, c("Isolate1", "Isolate2")]
+g <- igraph::graph_from_data_frame(edges, directed = FALSE)
+
+# Extract connected components
+clusters <- igraph::components(g)
+
+# Choose one representative per group
+representative_map <- data.frame(Isolate = names(clusters$membership),
+                                 Cluster = clusters$membership) %>%
+  group_by(Cluster) %>%
+  slice(1) %>%
+  ungroup()
+
+# Identify isolates to remove
+all_identical_isolates <- names(clusters$membership)
+representative_isolates <- representative_map$Isolate
+isolates_to_remove <- setdiff(all_identical_isolates, representative_isolates)
+
+#  Optional: collapse the distance matrix
+collapsed_isolates <- setdiff(rownames(distance_matrix), isolates_to_remove)
+collapsed_isolates <- collapsed_isolates[!is.na(collapsed_isolates)]
+
+distance_matrix_collapsed <- distance_matrix[collapsed_isolates, collapsed_isolates]
+
+# Create full cluster membership mapping
+all_membership <- data.frame(
+  Isolate = names(clusters$membership),
+  Cluster = clusters$membership,
+  stringsAsFactors = FALSE
+)
+
+# Map each removed isolate to its retained representative
+cluster_map <- left_join(all_membership, representative_map, by = "Cluster", suffix = c("_Original", "_Retained"))
+
+# Filter out retained isolates
+tableS2 <- cluster_map %>%
+  filter(Isolate_Original != Isolate_Retained) %>%
+  rename(Removed_Isolate = Isolate_Original, Retained_Isolate = Isolate_Retained)
+
+# Add metadata (Source and Date)
+tableS2 <- tableS2 %>%
+  left_join(sample_metadata, by = c("Removed_Isolate" = "Sample")) %>%
+  select(Removed_Isolate, Retained_Isolate, Source, Date) %>%
+  arrange(Removed_Isolate)
+
+# Clean column names
+colnames(tableS2) <- c("Removed Isolate", "Retained Isolate", "Compartment", "Collection Date")
+
+# Display nicely formatted table
+tableS2 %>%
+  kable(
+    format = "html",
+    longtable = TRUE,
+    booktabs = TRUE,
+    caption = "Table S2: Identical MRSA isolates (0 cgSNPs) originating from the same sample and collapsed into a single representative. For each case, the retained isolate is listed alongside the collapsed identical sequences, source compartment, and collection date. This includes multiple clonal isolates from the same wastewater sample."
+  ) %>%
+  kable_styling(
+    latex_options = c("hold_position", "repeat_header"),
+    full_width = FALSE,
+    position = "center"
+  )
+
+# Save to file
+#write.csv(tableS2, "./tables/TableS2.csv", row.names = FALSE)
+```
+
+## 7.4 Count clonal pairs (Table1_partial)
+
+Counts isolate pairs at or below the \<=15-cgSNP relatedness threshold, within and between source/comparison categories — the cgSNP relatedness figures that form the last chunk compiled into Table 1 of the main manuscript (see Section 1 Overview).
+
+```{r table1_part3, warning=FALSE, message=FALSE, eval=TRUE}
+# Table 1 (partial): Genetically related isolate pairs ≤15 cgSNPs
+genetically_related_pairs <- distance_matrix_collapsed <= 15
+
+compartment_vector <- sample_metadata$Source
+names(compartment_vector) <- sample_metadata$Sample_date
+compartment_vector <- compartment_vector[rownames(distance_matrix_collapsed)]
+
+extract_pairs <- function(pair_matrix, compartments) {
+  as.data.frame(as.table(pair_matrix)) %>%
+    dplyr::filter(
+      !is.na(Freq),
+      Var1 != Var2,
+      Freq
+    ) %>%
+    dplyr::mutate(
+      Sample1 = pmin(as.character(Var1), as.character(Var2)),
+      Sample2 = pmax(as.character(Var1), as.character(Var2)),
+      Compartment1 = compartments[Sample1],
+      Compartment2 = compartments[Sample2],
+      Comparison = dplyr::case_when(
+        Compartment1 == Compartment2 ~ Compartment1,
+        Compartment1 != Compartment2 ~ paste(
+          pmin(Compartment1, Compartment2),
+          pmax(Compartment1, Compartment2),
+          sep = " vs "
+        ),
+        TRUE ~ NA_character_
+      )
+    ) %>%
+    dplyr::distinct(Sample1, Sample2, .keep_all = TRUE)
+}
+
+df_leq15 <- extract_pairs(
+  genetically_related_pairs,
+  compartment_vector
+)
+
+within_totals <- table(compartment_vector) %>%
+  as.data.frame() %>%
+  dplyr::rename(
+    Comparison = compartment_vector,
+    n_isolates = Freq
+  ) %>%
+  dplyr::mutate(
+    Possible_Pairs = n_isolates * (n_isolates - 1) / 2
+  ) %>%
+  dplyr::select(Comparison, Possible_Pairs)
+
+tab_compartments <- table(compartment_vector)
+compartment_pairs <- t(combn(names(tab_compartments), 2))
+
+between_totals <- data.frame(
+  Comparison = paste(
+    pmin(compartment_pairs[, 1], compartment_pairs[, 2]),
+    pmax(compartment_pairs[, 1], compartment_pairs[, 2]),
+    sep = " vs "
+  ),
+  Possible_Pairs =
+    as.numeric(tab_compartments[compartment_pairs[, 1]]) *
+    as.numeric(tab_compartments[compartment_pairs[, 2]])
+)
+
+possible_pairs <- dplyr::bind_rows(
+  within_totals,
+  between_totals
+)
+
+observed_pairs <- df_leq15 %>%
+  dplyr::group_by(Comparison) %>%
+  dplyr::summarise(
+    Pairs = dplyr::n(),
+    .groups = "drop"
+  )
+
+table1_partial <- observed_pairs %>%
+  dplyr::left_join(
+    possible_pairs,
+    by = "Comparison"
+  ) %>%
+  dplyr::mutate(
+    Percentage = round(100 * Pairs / Possible_Pairs, 2),
+    `Genetically related pairs, n/total (%)` = paste0(
+      Pairs,
+      "/",
+      Possible_Pairs,
+      " (",
+      format(Percentage, nsmall = 2),
+      "%)"
+    )
+  ) %>%
+  dplyr::arrange(Comparison) %>%
+  dplyr::select(
+    Comparison,
+    `Genetically related pairs, n/total (%)`
+  )
+
+# Add total row
+table1_partial <- dplyr::bind_rows(
+  table1_partial,
+  tibble::tibble(
+    Comparison = "Total",
+    `Genetically related pairs, n/total (%)` = paste0(
+      nrow(df_leq15),
+      "/",
+      sum(possible_pairs$Possible_Pairs),
+      " (",
+      format(
+        round(
+          100 * nrow(df_leq15) /
+            sum(possible_pairs$Possible_Pairs),
+          2
+        ),
+        nsmall = 2
+      ),
+      "%)"
+    )
+  )
+)
+
+# Display Table 1 (partial)
+table1_partial %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    escape = FALSE,
+    align = c("l", "c"),
+    caption = "Table 1 (partial): Genetically related MRSA isolate pairs defined by ≤15 core-genome SNPs (cgSNPs). Values are reported as the number of genetically related pairs divided by the total number of possible isolate pairs within each comparison category, with percentages shown in parentheses. Duplicate colonies with 0 cgSNPs recovered from the same wastewater sample were collapsed before analysis."
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "center",
+    bootstrap_options = c("striped", "condensed")
+  ) %>%
+  kableExtra::row_spec(
+    which(tableS9$Comparison == "Total"),
+    bold = TRUE,
+    background = "#f0f0f0"
+  )
+```
+
+## 7.5 Identify ≤15-SNP isolate pairs between source
+
+Lists the individual isolate pairs (not just counts) that fall at or below the 15-cgSNP threshold and originate from different source compartments, exported as TableSX — an exploratory pair-level listing kept separate from, and not identical to, the summary counts in Table1_partial.
+
+Chunk used to identify which isolates coming from different sources, namely wastewater and clinics, have 15 or less SNPs difference. Those that are exactly the same (SNP=0), are those mentioned in the manuscript.
+
+```{r identify-between-source-15snps-pairs, warning=FALSE, message=FALSE, eval=TRUE}
+# 1. Extract all isolate pairs with ≤15 SNPs (unique, off-diagonal)
+snp15_pairs <- melt(
+  as.matrix(distance_matrix_collapsed),
+  varnames = c("Isolate1", "Isolate2"),
+  value.name = "SNPs"
+) %>%
+  mutate(
+    Isolate1 = as.character(Isolate1),
+    Isolate2 = as.character(Isolate2)
+  ) %>%
+  filter(Isolate1 < Isolate2 & SNPs <= 15)
+
+# 2. Add metadata for both isolates and keep only between-source pairs
+snp15_metadata <- snp15_pairs %>%
+  left_join(sample_metadata, by = c("Isolate1" = "Sample_date")) %>%
+  rename(
+    `Compartment sample 1` = Source,
+    `Date sample 1` = Date,
+    `Region sample 1` = Region
+  ) %>%
+  left_join(sample_metadata, by = c("Isolate2" = "Sample_date")) %>%
+  rename(
+    `Compartment sample 2` = Source,
+    `Date sample 2` = Date,
+    `Region sample 2` = Region
+  ) %>%
+  filter(`Compartment sample 1` != `Compartment sample 2`) %>%
+  select(
+    `Isolate 1` = Isolate1,
+    `Isolate 2` = Isolate2,
+    SNPs,
+    `Compartment sample 1`,
+    `Compartment sample 2`,
+    `Date sample 1`,
+    `Date sample 2`,
+    `Region sample 1`,
+    `Region sample 2`
+  ) %>%
+  mutate(
+    `Date sample 1` = gsub("_", "/", `Date sample 1`),
+    `Date sample 2` = gsub("_", "/", `Date sample 2`),
+    `Date sample 1` = sub("\\s.*", "", `Date sample 1`),
+    `Date sample 2` = sub("\\s.*", "", `Date sample 2`)
+  ) %>%
+  arrange(SNPs)
+
+# Save as CSV
+#write.csv(snp15_metadata,"./tables/TableSX.csv",row.names = FALSE)
+
+# Render table
+snp15_metadata %>%
+  kable(
+    format = "html",
+    booktabs = TRUE,
+    longtable = TRUE,
+    escape = FALSE,
+    caption = "Working table (not submitted): MRSA isolate pairs from different source compartments differing by ≤15 core-genome SNPs. For each pair, the SNP distance, source compartment, sampling date, and region are shown."
+  ) %>%
+  kable_styling(
+    full_width = FALSE,
+    position = "center"
+  )
+```
+
+# 8. Map (figS1)
+
+Renders Figure S1: the geographic map of WWTP catchments and contributing hospitals, using external shapefiles for Swiss cantons and treatment-plant catchments.
+
+```{r fig:figureS1, fig.cap = "Figure S1: Geographic distribution of the six investigated wastewater treatment plant (WWTP) catchment areas in Switzerland. Polygons show each WWTP catchment, colored by plant, with legend entries listing the WWTP name and the estimated population served. Hospital symbols and red circles mark hospitals that provided clinical MRSA isolates, and corresponding placement within the catchment area, including Geneva University Hospitals (HUG, Geneva catchment area), Ente Ospedaliero Cantonale (EOC, samples from hospitals within the Lugano catchment), and University Hospital Zurich (USZ, Zurich catchment area). The figure was generated in R v2025.09.0 and further modified using Inkscape v1.4.2.", fig.height=8.47, fig.width=11.69, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+# ---- Global plotting style ----
+theme_set(theme_void(base_size = 12))
+options(sf_use_s2 = FALSE)  # avoid occasional geometry issues with CH projections
+
+# ---- Paths (edit to your local files) ----
+catchment_shp <- "data/230214_ARA_BAG.shp"
+canton_shp    <- "data/swissBOUNDARIES3D_1_4_TLM_KANTONSGEBIET.shp"
+
+# ---- Helper: safely enforce LV95 (EPSG:2056) ----
+enforce_lv95 <- function(x) {
+  x <- sf::st_make_valid(x)
+  crs <- sf::st_crs(x)
+  if (is.na(crs)) { sf::st_crs(x) <- 2056; return(x) }
+  if (is.na(crs$epsg) || crs$epsg != 2056) x <- sf::st_transform(x, 2056)
+  x
+}
+
+# ---- Cantons & outline ----
+cantons     <- enforce_lv95(sf::read_sf(canton_shp))
+switzerland <- sf::st_union(cantons)
+
+
+# ---- Catchments (the six WWTPs) ----
+catchments <- enforce_lv95(sf::read_sf(catchment_shp)) |>
+  dplyr::select(ara_id, geometry) |>
+  dplyr::mutate(ara_id = as.character(ara_id)) |>
+  dplyr::filter(ara_id %in% c("323700","390101","66700","26101","515100","664301"))
+
+# ---- Names + dummy population served (EDIT values) ----
+wwtp_info <- tibble::tibble(
+  ara_id = c("323700","390101","66700","26101","515100","664301"),
+  wwtp_name = c("ARA Altenrhein", "ARA Chur", "ARA Sensetal-Laupen",
+                "ARA Werdhölzli Zürich", "CDA Lugano", "STEP d'Aïre Genève"),
+  pop_served = c(471000, 55000, 62000, 454000, 124000, 64000)
+) |>
+  dplyr::mutate(label = paste0(wwtp_name, " (", scales::comma(pop_served), ")"))
+
+catchments_lab <- dplyr::left_join(catchments, wwtp_info, by = "ara_id")
+
+# ---- Color-blind–friendly palette (Okabe–Ito) ----
+okabe_ito <- c("#E69F00","#56B4E9","#009E73","#F0E442","#0072B2","#D55E00","#CC79A7","#999999")
+pal <- setNames(okabe_ito[seq_len(nrow(catchments_lab))], unique(catchments_lab$label))
+
+# ---- Map extent (pad around Switzerland) ----
+bbox  <- sf::st_bbox(switzerland)
+pad_x <- (bbox["xmax"] - bbox["xmin"]) * 0.03
+pad_y <- (bbox["ymax"] - bbox["ymin"]) * 0.03
+lims  <- list(x = c(bbox["xmin"] - pad_x, bbox["xmax"] + pad_x),
+              y = c(bbox["ymin"] - pad_y, bbox["ymax"] + pad_y))
+
+border_col <- "grey30"
+
+# --- Controls for alignment ---
+scale_width_hint <- 0.24                             # fraction of panel width
+scale_pad_x      <- grid::unit(5, "cm")            # small left margin
+scale_pad_y      <- grid::unit(0.1, "cm")            # detach vertically from bottom
+arrow_gap        <- grid::unit(0.6, "cm")            # gap between scale and arrow
+
+figureS1 <- ggplot() +
+  # Canton polygons with dark-grey borders
+  geom_sf(data = cantons, fill = "white", color = border_col, linewidth = 0.4) +
+  # Country outline (same dark-grey)
+  geom_sf(data = switzerland, fill = NA, color = border_col, linewidth = 0.4)
+
+# Catchments (on top)
+figureS1 <- figureS1 +
+  geom_sf(
+    data = catchments_lab,
+    aes(fill = factor(label)),
+    color = "grey30",
+    linewidth = 0.4,
+    alpha = 0.95
+  ) +
+  # --- Scale bar: left, higher off the bottom, solid black/white ---
+  ggspatial::annotation_scale(
+    location    = "bl",
+    width_hint  = scale_width_hint,
+    style       = "bar",
+    bar_cols    = c("black", "white"),
+    text_cex    = 0.8,
+    height      = grid::unit(0.2, "cm"),
+    pad_x       = scale_pad_x,
+    pad_y       = scale_pad_y,
+    units       = "km"
+  ) +
+  # --- North arrow: same vertical pad as scale, shifted right by the scale width + gap ---
+  ggspatial::annotation_north_arrow(
+    location    = "bl",
+    which_north = "true",
+    style       = ggspatial::north_arrow_fancy_orienteering,
+    height      = grid::unit(1.0, "cm"),
+    width       = grid::unit(1.0, "cm"),
+    pad_x       = scale_pad_x + grid::unit(scale_width_hint, "npc") + arrow_gap,
+    pad_y       = scale_pad_y
+  ) +
+  scale_fill_manual(name = "WWTP (population served)", values = pal) +
+  coord_sf(xlim = lims$x, ylim = lims$y, expand = FALSE) +
+  theme_void(base_size = 12) +
+  theme(
+    legend.position = "right",
+    legend.title    = element_text(face = "bold"),
+    legend.text     = element_text(size = 10),
+    plot.margin     = margin(10, 12, 10, 12)
+  )
+
+figureS1
+#Save
+#ggsave(".figures/FigureS1.pdf", figureS1, width = 9.5, height = 6.5, units = "in")   
+```
+
+# 9. Diversity indeces
+
+Quantifies the diversity of sequence types and spa types in each collection using the Shannon index and Simpson's index of diversity. All analyses use the collapsed isolate set, i.e. after removal of identical isolates recovered from the same sample (Section 7.3).
+
+## 9.1 Diversity as a function of sample size (figS2)
+
+```{r fig:figureS2, fig.cap = "Figure S2: Diversity of sequence types (ST) and spa types among MRSA isolates recovered from clinical and wastewater sources as a function of sample size. For each sample size, isolates were randomly resampled with replacement (1,000 iterations) and the Shannon index (upper panels) and Simpson's index of diversity (lower panels) recalculated. Lines show the mean and shaded areas the 2.5th to 97.5th percentile of the resampled values, for clinical isolates, wastewater isolates and both sources combined. Dashed vertical lines mark the number of wastewater isolates typed for the corresponding marker.", fig.height=7.6, fig.width=11, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+set.seed(123)
+
+## Helpers -------------------------------------------------------------------
+is_typed <- function(x) {
+  x <- trimws(as.character(x))
+  !is.na(x) & x != "" & !tolower(x) %in% c("na", "n/a", "failed", "-")
+}
+
+shannon <- function(x) {
+  p <- as.numeric(table(x))
+  p <- p / sum(p)
+  -sum(p * log(p))
+}
+
+# Simpson's index of diversity (Hunter & Gaston): probability that two randomly chosen isolates are of different types. Undefined for a single isolate.
+simpson_div <- function(x) {
+  n <- as.numeric(table(x))
+  N <- sum(n)
+  if (N < 2) return(NA_real_)
+  1 - sum(n * (n - 1)) / (N * (N - 1))
+}
+
+safe_mean <- function(v) if (all(is.na(v))) NA_real_ else mean(v, na.rm = TRUE)
+safe_q    <- function(v, p) if (all(is.na(v))) NA_real_ else unname(quantile(v, p, na.rm = TRUE))
+
+## Full isolate set (no collapsing of identical isolates) --------------------
+# uses every isolate in the uncollapsed cgSNP matrix (Section 7.2)
+retained_isolates <- rownames(distance_matrix)
+
+typing <- sample_metadata %>%
+  filter(Sample_date %in% retained_isolates) %>%
+  distinct(Sample_date, .keep_all = TRUE) %>%
+  transmute(
+    Source,
+    ST  = trimws(as.character(ST)),
+    spa = trimws(as.character(spa))
+  )
+
+# Isolates retained with a determinant type
+cat("Isolates included:", nrow(typing), "\n")
+typing %>%
+  group_by(Source) %>%
+  summarise(
+    isolates = n(),
+    ST       = sum(is_typed(ST)),
+    spa      = sum(is_typed(spa)),
+    .groups  = "drop"
+  ) %>%
+  print()
+
+## Resampling ----------------------------------------------------------------
+# replace = TRUE  -> bootstrap interval, does not collapse at full sample size
+accumulation_curve <- function(x, n_iter = 1000, replace = TRUE) {
+  bind_rows(lapply(seq_along(x), function(m) {
+    draws <- replicate(n_iter, {
+      s <- sample(x, m, replace = replace)
+      c(shannon(s), simpson_div(s))
+    })
+    tibble(
+      n_sampled = m,
+      Index     = within_levels,
+      mean_v    = c(safe_mean(draws[1, ]), safe_mean(draws[2, ])),
+      lo        = c(safe_q(draws[1, ], 0.025), safe_q(draws[2, ], 0.025)),
+      hi        = c(safe_q(draws[1, ], 0.975), safe_q(draws[2, ], 0.975))
+    )
+  }))
+}
+
+# Clinics and wastewater first, overall last so it is drawn on top
+curve_data <- bind_rows(lapply(names(marker_label), function(marker) {
+  x_cl  <- typing %>% filter(Source == "clinics",    is_typed(.data[[marker]])) %>% pull(marker)
+  x_ww  <- typing %>% filter(Source == "wastewater", is_typed(.data[[marker]])) %>% pull(marker)
+  x_all <- typing %>% filter(is_typed(.data[[marker]]))                         %>% pull(marker)
+  
+  bind_rows(
+    accumulation_curve(x_cl)  %>% mutate(Source = "clinics"),
+    accumulation_curve(x_ww)  %>% mutate(Source = "wastewater"),
+    accumulation_curve(x_all) %>% mutate(Source = "overall")
+  ) %>%
+    mutate(Marker = unname(marker_label[[marker]]))
+})) %>%
+  filter(!is.na(mean_v)) %>%
+  mutate(
+    Marker = factor(Marker, levels = unname(marker_label)),
+    Index  = factor(Index,  levels = within_levels),
+    Source = factor(Source, levels = c("clinics", "wastewater", "overall"))
+  )
+
+x_max <- max(curve_data$n_sampled)
+
+## Per-panel dashed line: wastewater isolates typed for that marker ----------
+ww_n <- sapply(names(marker_label), function(marker) {
+  sum(typing$Source == "wastewater" & is_typed(typing[[marker]]))
+})
+
+panel_grid <- tidyr::crossing(
+  Marker = factor(unname(marker_label), levels = unname(marker_label)),
+  Index  = factor(within_levels, levels = within_levels)
+)
+
+vline_df <- panel_grid %>%
+  mutate(
+    xint  = ww_n[match(as.character(Marker), unname(marker_label))],
+    y_lab = ifelse(Index == "Shannon index", 0.09, 0.03),
+    label = paste0("Wastewater\nsample size (n = ", xint, ")")
+  )
+
+# Fixed y-ranges per row
+blank_df <- bind_rows(
+  panel_grid %>% mutate(n_sampled = 0, mean_v = 0),
+  panel_grid %>% mutate(
+    n_sampled = 0,
+    mean_v = ifelse(Index == "Shannon index", 3.6, 1.02)
+  )
+)
+
+custom_colors_friendly <- c(
+  "clinics"    = "#CC79A7",
+  "wastewater" = "#56B4E9",
+  "overall"    = "grey30"
+)
+
+figureS2 <- ggplot(curve_data, aes(x = n_sampled, y = mean_v,
+                                   color = Source, fill = Source)) +
+  geom_blank(data = blank_df, inherit.aes = FALSE,
+             aes(x = n_sampled, y = mean_v)) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.18, color = NA) +
+  geom_line(linewidth = 1) +
+  geom_vline(data = vline_df, inherit.aes = FALSE, aes(xintercept = xint),
+             linetype = "dashed", color = "grey45", linewidth = 0.6) +
+  geom_text(data = vline_df, inherit.aes = FALSE,
+            aes(x = xint + 2, y = y_lab, label = label),
+            hjust = 0, vjust = 0, size = 4.2, fontface = "bold",
+            color = "grey30", lineheight = 0.95) +
+  scale_color_manual(
+    values = custom_colors_friendly,
+    breaks = c("clinics", "wastewater", "overall"),
+    labels = c("Within clinics", "Within wastewater", "Within both sources"),
+    name = NULL
+  ) +
+  scale_fill_manual(values = custom_colors_friendly, guide = "none") +
+  scale_x_continuous(limits = c(0, x_max + 3),
+                     expand = expansion(mult = c(0.01, 0.01))) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0))) +
+  facet_grid(Index ~ Marker, scales = "free_y", switch = "y") +
+  labs(x = "Number of isolates sampled", y = NULL) +
+  theme_bw(base_size = 14) +
+  theme(
+    axis.text         = element_text(color = "black", size = 13, face = "bold"),
+    axis.title        = element_text(color = "black", size = 15, face = "bold"),
+    axis.line         = element_line(color = "black", linewidth = 0.5),
+    strip.text.x      = element_text(size = 15, color = "black", face = "bold"),
+    strip.text.y.left = element_text(size = 15, color = "black", face = "bold", angle = 90),
+    strip.placement   = "outside",
+    strip.background  = element_blank(),
+    panel.border      = element_blank(),
+    panel.spacing     = unit(1.4, "lines"),
+    legend.position   = c(0.97, 0.04),
+    legend.justification = c("right", "bottom"),
+    legend.background = element_blank(),
+    legend.key        = element_blank(),
+    legend.text       = element_text(size = 13, face = "bold"),
+    panel.grid.major  = element_blank(),
+    panel.grid.minor  = element_blank()
+  )
+
+print(figureS2)
+
+#ggsave("./figures/FigureS2.pdf", plot = figureS2, width = 11.69, height = 8.47, units = "in")
+```
+
+## 9.2 Diversity index values with confidence intervals (tabS7)
+
+```{r tableS7-diversity, message=FALSE, warning=FALSE, eval=TRUE}
+set.seed(123)
+
+# Percentile bootstrap 95% confidence interval for an index
+boot_ci <- function(x, fun, n_iter = 1000) {
+  v <- replicate(n_iter, fun(sample(x, length(x), replace = TRUE)))
+  sprintf("%.2f (%.2f\u2013%.2f)",
+          fun(x),
+          safe_q(v, 0.025),
+          safe_q(v, 0.975))
+}
+
+source_label <- c(clinics = "Clinics",
+                  wastewater = "Wastewater",
+                  overall = "Overall (both sources)")
+
+tableS7 <- bind_rows(lapply(names(marker_label), function(marker) {
+  bind_rows(lapply(names(source_label), function(src) {
+    x <- if (src == "overall") {
+      typing %>% filter(is_typed(.data[[marker]])) %>% pull(marker)
+    } else {
+      typing %>% filter(Source == src, is_typed(.data[[marker]])) %>% pull(marker)
+    }
+    
+    tibble(
+      Marker                             = unname(marker_label[[marker]]),
+      Collection                         = unname(source_label[[src]]),
+      `Isolates typed, n`                = length(x),
+      `Types, n`                         = dplyr::n_distinct(x),
+      `Shannon index (95% CI)`           = boot_ci(x, shannon),
+      `Simpson's index of diversity (95% CI)` = boot_ci(x, simpson_div)
+    )
+  }))
+}))
+
+tableS7 %>%
+  knitr::kable(
+    format = "html",
+    booktabs = TRUE,
+    align = c("l", "l", "c", "c", "c", "c"),
+    caption = paste0(
+      "Table S7: Diversity of sequence types (ST) and spa types among MRSA isolates recovered from clinical and wastewater sources. The Shannon index accounts for both the number of types and their relative abundance, whereas Simpson's index of diversity indicates the probability that two randomly selected isolates are of different types. Values are reported for clinical isolates, wastewater isolates, and both sources combined, with 95% confidence intervals obtained by percentile bootstrap (1,000 resamples). Because both indices increase with the number of isolates examined, values should be interpreted alongside Figure S2, in which the two collections are compared at matched sample sizes. Identical isolates recovered from the same sample were collapsed before analysis (Table S2). Isolates without a determined ST or spa type were excluded."
+    )
+  ) %>%
+  kableExtra::kable_styling(
+    full_width = FALSE,
+    position = "left",
+    bootstrap_options = c("striped", "condensed")
+  )
+
+#write.csv(tableS7, "./tables/TableS7.csv", row.names = FALSE)
+```
+
+# 10. Phenotype
+
+## 10.1 Load data
+
+Loads the BD Phoenix susceptibility results and the drug-to-class classification.
+
+```{r load-phenotype, message=FALSE, warning=FALSE, eval=TRUE}
+#Load necessary files
+pheno <- read.csv("data/phenotypic_results_annotated.csv", header = TRUE,
+                  check.names = FALSE, na.strings = c("NA", ""))
+drug_class <- read.csv("data/drug_and_class.csv" , header =TRUE)
+
+# One row per isolate x drug
+pheno_drug <- pheno %>%
+  pivot_longer(contains("__"), names_to = c("drug", "measure"),
+               names_sep = "__", values_to = "value") %>%
+  pivot_wider(names_from = measure, values_from = value)
+```
+
+## 10.2 Phenotypic susceptibility per drug (figS5, tabS13)
+
+```{r fig:figureS5, fig.cap = "Figure S5: Phenotypic antimicrobial susceptibility of the MRSA isolates, by antibiotic and associated antibiotic class. Number of isolates is reported as resistant (R), susceptible at increased exposure (I), susceptible (S), without an available interpretation, or not reported for each antibiotic of the BD Phoenix PMIC/ID-88 panel, grouped by antibiotic class.", fig.height=10, fig.width=9, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+# number of isolates per interpretation, for each drug
+sir_counts <- pheno_drug %>%
+  left_join(drug_class, by = "drug") %>%
+  mutate(
+    SIR   = if_else(is.na(SIR), "not reported", SIR),
+    Class = recode(antibiotic_class, !!!class_labels)
+  ) %>%
+  dplyr::count(Class, drug, SIR, name = "n")
+
+# every drug must have found a class
+sir_counts %>% filter(is.na(Class)) %>% distinct(drug)
+
+# order drugs within each class by the proportion resistant
+drug_order <- sir_counts %>%
+  group_by(Class, drug) %>%
+  summarise(pct_r = 100 * sum(n[SIR == "R"]) / sum(n), .groups = "drop") %>%
+  arrange(Class, pct_r) %>%
+  pull(drug)
+
+sir_counts <- sir_counts %>%
+  mutate(
+    drug = factor(drug, levels = unique(drug_order)),
+    SIR  = factor(SIR, levels = c("R", "I", "S", "X", "not reported"))
+  )%>%
+  filter(!drug %in% c("Nitrofurantoin", "Gentamicin-Syn"))
+
+sir_colors <- c(
+  "R"            = "#D55E00",   
+  "I"            = "#E69F00",   
+  "S"            = "#0072B2",   
+  "X"            = "#999999",   
+  "not reported" = "#E4E1D8"    
+)
+
+figureS5 <- ggplot(sir_counts, aes(x = n, y = drug, fill = SIR)) +
+  geom_col(width = 0.75) +
+  geom_text(aes(label = ifelse(n >= 5, n, "")),
+            position = position_stack(vjust = 0.5),
+            size = 2.6, color = "white") +
+  scale_fill_manual(
+    values = sir_colors,
+    labels = c("Resistant", "Intermediate", "Susceptible",
+               "No interpretation (X)", "Not reported"),
+    name = NULL
+  ) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.02))) +
+  facet_grid(Class ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  labs(x = "Number of isolates", y = NULL) +
+  theme_bw() +
+  theme(
+    axis.text.x       = element_text(size = 9.5, color = "black"),
+    axis.text.y       = element_text(size = 9.5, color = "black"),
+    axis.title.x      = element_text(size = 12),
+    axis.line.x       = element_line(color = "black", linewidth = 0.4),
+    axis.ticks.y      = element_blank(),
+    strip.text.y.left = element_text(angle = 0, size = 9, color = "black", hjust = 1),
+    strip.placement   = "outside",
+    strip.background  = element_blank(),
+    panel.border      = element_blank(),
+    panel.grid        = element_blank(),
+    panel.spacing.y   = unit(0.25, "lines"),
+    legend.position   = "bottom",
+    legend.key        = element_blank()
+  )
+
+print(figureS5)
+
+#Optional save
+#ggsave("./figures/FigureS5.pdf", plot = figureS5, width = 9, height = 10, units = "in")
+```
+
+```{r tableS13-susceptibility, message=FALSE, warning=FALSE, eval=TRUE}
+# One row per antimicrobial: class and interpretation counts
+n_pheno <- dplyr::n_distinct(pheno_drug$Sample_date)
+
+tableS13 <- pheno_drug %>%
+  left_join(drug_class, by = "drug") %>%
+  mutate(Class = recode(antibiotic_class, !!!class_labels),
+         SIR   = if_else(is.na(SIR), "not reported", SIR)) %>%
+  group_by(Class, drug) %>%
+  summarise(R = sum(SIR == "R"), I = sum(SIR == "I"), S = sum(SIR == "S"),
+            X = sum(SIR == "X"), NR = sum(SIR == "not reported"), .groups = "drop") %>%
+  mutate(`Resistant, n (%)` = sprintf("%d (%.1f%%)", R, 100 * R / n_pheno)) %>%
+  select(`Antimicrobial class` = Class, Antimicrobial = drug, `Resistant, n (%)`,
+         `Intermediate, n` = I, `Susceptible, n` = S,
+         `No interpretation, n` = X, `Not reported, n` = NR) %>%
+  arrange(`Antimicrobial class`, Antimicrobial)
+
+tableS13 %>%
+  knitr::kable(format = "html", booktabs = TRUE,
+    caption = paste0(
+      "Table S13: Phenotypic antimicrobial susceptibility of the MRSA isolates, by antibiotic. Isolates were tested on the BD Phoenix PMIC/ID-88 panel and interpreted as resistant (R), susceptible at increased exposure (I) or susceptible (S). No interpretation indicates that the instrument returned no interpretive category, and not reported that the antibiotic was not reported for that isolate. Percentages use the number of isolates with phenotypic data as the denominator."
+    )) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left",
+                            bootstrap_options = c("striped", "condensed"), font_size = 11)
+
+#Optional save
+#write.csv(tableS13, "./tables/TableS13.csv", row.names = FALSE)
+```
+
+## 10.2.1 Phenotypic resistance classes per isolate (tab2, tabS11)
+
+Counts the antimicrobial classes to which each isolate is phenotypically resistant, giving the phenotypic counterpart of the genotypic multidrug-resistance figures in Table 2 and Table S11.
+
+```{r tab2_part_phenotypic, message=FALSE, warning=FALSE, eval=TRUE}
+# One row per isolate: number of classes with at least one resistant result
+pheno_classes <- pheno_drug %>%
+  left_join(drug_class, by = "drug") %>%
+  separate_rows(antibiotic_class, sep = "_") %>%
+  mutate(antibiotic_class = trimws(antibiotic_class)) %>%
+  group_by(Sample_date, Source, antibiotic_class) %>%
+  summarise(resistant = any(SIR == "R", na.rm = TRUE), .groups = "drop") %>%
+  group_by(Sample_date, Source) %>%
+  summarise(n_classes = sum(resistant), .groups = "drop")
+
+n_ph <- nrow(pheno_classes)
+fmt  <- function(n, d) sprintf("%d (%.1f%%)", n, 100 * n / d)
+med_iqr <- function(x, type = 7) {
+  sprintf("%g (%g-%g)", median(x),
+          quantile(x, .25, type = type), quantile(x, .75, type = type))
+}
+
+# Table 2: phenotypic multidrug-resistance row, counterpart to the genotypic one
+tab2_phenotypic <- tibble::tibble(
+  Characteristic = c("Antimicrobial classes with phenotypic resistance, median (IQR)",
+                     "Phenotypically multidrug-resistant isolates, n (%)"),
+  Overall = c(
+    med_iqr(pheno_classes$n_classes),
+    fmt(sum(pheno_classes$n_classes >= 3), n_ph)),
+  Clinical = c(
+    with(filter(pheno_classes, Source == "clinics"), med_iqr(n_classes)),
+    with(filter(pheno_classes, Source == "clinics"),
+         fmt(sum(n_classes >= 3), length(n_classes)))),
+  Wastewater = c(
+    with(filter(pheno_classes, Source == "wastewater"), med_iqr(n_classes)),
+    with(filter(pheno_classes, Source == "wastewater"),
+         fmt(sum(n_classes >= 3), length(n_classes))))
+)
+
+tab2_phenotypic %>%
+  knitr::kable(format = "html", booktabs = TRUE,
+    caption = paste0(
+      "Table 2 (part 2 of 3, phenotypic): Phenotypic multidrug resistance among the MRSA isolates. ",
+      "An isolate was counted as resistant to a class when at least one antimicrobial of that class was ",
+      "reported resistant on the BD Phoenix PMIC/ID-88 panel; beta-lactams count as a single class. ",
+      "Feeds the phenotypic resistance rows of Table 2 in the main manuscript."
+    )) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left")
+
+# Table S11: phenotypic distribution, then merged with the genotypic columns
+pheno_dist <- pheno_classes %>%
+  dplyr::count(n_classes, Source) %>%
+  tidyr::pivot_wider(names_from = Source, values_from = n, values_fill = 0) %>%
+  mutate(Overall = clinics + wastewater) %>%
+  transmute(
+    `Number of drug classes`              = as.character(n_classes),
+    `Overall isolates, n (%)_ph`          = fmt(Overall, n_ph),
+    `Clinical isolates, n (%)_ph`         = fmt(clinics,  sum(pheno_classes$Source == "clinics")),
+    `Wastewater isolates, n (%)_ph`       = fmt(wastewater, sum(pheno_classes$Source == "wastewater"))
+  )
+
+pheno_mdr_row <- tibble::tibble(
+  `Number of drug classes`        = "MDR (\u22653 classes)",
+  `Overall isolates, n (%)_ph`    = fmt(sum(pheno_classes$n_classes >= 3), n_ph),
+  `Clinical isolates, n (%)_ph`   = with(filter(pheno_classes, Source == "clinics"),
+                                         fmt(sum(n_classes >= 3), length(n_classes))),
+  `Wastewater isolates, n (%)_ph` = with(filter(pheno_classes, Source == "wastewater"),
+                                         fmt(sum(n_classes >= 3), length(n_classes)))
+)
+
+tableS11_merged <- tableS11 %>%                       # genotypic part, built in 5.6
+  full_join(bind_rows(pheno_dist, pheno_mdr_row), by = "Number of drug classes") %>%
+  mutate(across(everything(), ~ tidyr::replace_na(.x, "0 (0.0%)"))) %>%
+  arrange(`Number of drug classes` == "MDR (\u22653 classes)",
+          suppressWarnings(as.numeric(`Number of drug classes`)))
+
+names(tableS11_merged) <- c("Number of antimicrobial classes",
+                            "Overall", "Clinical", "Wastewater",
+                            "Overall ", "Clinical ", "Wastewater ")
+
+tableS11_merged %>%
+  knitr::kable(format = "html", booktabs = TRUE, align = c("l", rep("c", 6)),
+    caption = paste0(
+      "Table S11: Distribution of MRSA isolates by the number of antimicrobial classes to which they carry resistance determinants (genotypic) and to which they are phenotypically resistant. Genotypic columns count only genes whose presence is informative about phenotype (Table S3) and use all 115 isolates as the denominator. Phenotypic columns count classes with at least one resistant result on the BD Phoenix PMIC/ID-88 panel and use the 114 isolates with susceptibility data. Beta-lactams count as a single class in both. Multidrug resistance was defined as three or more classes."
+    )) %>%
+  kableExtra::add_header_above(c(" " = 1, "Genotypic, n (%)" = 3, "Phenotypic, n (%)" = 3)) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left",
+                            bootstrap_options = c("striped", "condensed"))
+
+#Optional save
+#write.csv(tab2_phenotypic,  "./tables/Table2_phenotypic.csv", row.names = FALSE)
+#write.csv(tableS11_merged, "./tables/TableS11.csv", row.names = FALSE)
+```
+
+## 10.2.2 Phenotypic resistance by class, for Table 2
+
+Builds the per-class phenotypic rows of Table 2, the counterpart of the genotypic rows produced in 5.3.5.
+
+```{r tab2_part_phenotypic_class, message=FALSE, warning=FALSE, eval=TRUE}
+# classes with at least one interpreted drug on the panel; the others have no
+# phenotypic counterpart and are reported as not tested
+testable <- pheno_drug %>%
+  left_join(drug_class, by = "drug") %>%
+  separate_rows(antibiotic_class, sep = "_") %>%
+  mutate(antibiotic_class = trimws(antibiotic_class)) %>%
+  group_by(antibiotic_class) %>%
+  summarise(interpreted = any(SIR %in% c("S", "I", "R")), .groups = "drop") %>%
+  filter(interpreted) %>%
+  pull(antibiotic_class)
+
+pheno_by_class <- pheno_drug %>%
+  left_join(drug_class, by = "drug") %>%
+  separate_rows(antibiotic_class, sep = "_") %>%
+  mutate(antibiotic_class = trimws(antibiotic_class)) %>%
+  filter(antibiotic_class %in% testable) %>%
+  group_by(Sample_date, Source, antibiotic_class) %>%
+  summarise(resistant = any(SIR == "R", na.rm = TRUE), .groups = "drop")
+
+np <- pheno_by_class %>% distinct(Sample_date, Source) %>% dplyr::count(Source)
+n_all <- sum(np$n)
+pc <- function(n, d) sprintf("%d (%.1f%%)", n, 100 * n / d)
+
+tab2_phenotypic_class <- pheno_by_class %>%
+  group_by(antibiotic_class) %>%
+  summarise(
+    o = sum(resistant),
+    c = sum(resistant & Source == "clinics"),
+    w = sum(resistant & Source == "wastewater"),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Class      = recode(antibiotic_class, !!!class_labels),
+    Overall    = pc(o, n_all),
+    Clinical   = pc(c, np$n[np$Source == "clinics"]),
+    Wastewater = pc(w, np$n[np$Source == "wastewater"])
+  ) %>%
+  arrange(desc(o)) %>%
+  select(Class, Overall, Clinical, Wastewater)
+
+tab2_phenotypic_class %>%
+  knitr::kable(format = "html", booktabs = TRUE,
+    caption = paste0(
+      "Table 2 (part 2 of 3, phenotypic by class): Number and percentage of isolates phenotypically ",
+      "resistant to at least one antimicrobial of each class on the BD Phoenix PMIC/ID-88 panel. Classes ",
+      "with no corresponding drug on the panel (streptogramins, nucleosides, phenicols) and those for which ",
+      "no interpretation was returned (fosfomycin, nitrofurans) are not shown. Feeds the phenotypic rows of ",
+      "Table 2 in the main manuscript."
+    )) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left")
+
+#Optional save
+#write.csv(tab2_phenotypic_class, "./tables/Table2_phenotypic_by_class.csv", row.names = FALSE)
+```
+
+## 10.3 Quinolone resistance-determining region substitutions (tabS14)
+
+Summarises the QRDR substitutions detected by AMRFinderPlus and cross-tabulates them against the phenotypic fluoroquinolone call (reviewer comment 1.5).
+
+```{r tableS14-qrdr, message=FALSE, warning=FALSE, eval=TRUE}
+# QRDR substitutions per isolate
+qrdr_long <- arg_qrdr %>%
+  select(Sample = Sample_date, all_of(qrdr_mutations)) %>%
+  pivot_longer(-Sample, names_to = "mutation", values_to = "present") %>%
+  filter(present == 1) %>%
+  separate(mutation, into = c("gene", "substitution"), sep = "_", remove = FALSE)
+
+# fluoroquinolone phenotype per isolate, taken straight from pheno_drug so this
+# chunk does not depend on the class-level aggregation built later in 10.4.1
+fq_pheno <- pheno_drug %>%
+  filter(drug %in% c("Ciprofloxacin", "Moxifloxacin")) %>%
+  group_by(Sample_date, Source, ST) %>%
+  summarise(
+    fluoroquinolone = case_when(
+      any(SIR == "R", na.rm = TRUE) ~ "R",
+      any(SIR == "I", na.rm = TRUE) ~ "I",
+      any(SIR == "S", na.rm = TRUE) ~ "S",
+      TRUE                          ~ "ND"
+    ), .groups = "drop") %>%
+  rename(Sample = Sample_date)
+
+n_geno <- dplyr::n_distinct(arg_data$Sample)
+
+tableS14 <- qrdr_long %>%
+  dplyr::count(gene, substitution, mutation, name = "n_isolates") %>%
+  left_join(
+    qrdr_long %>%
+      left_join(fq_pheno, by = "Sample") %>%
+      group_by(mutation) %>%
+      summarise(n_resistant = sum(fluoroquinolone == "R", na.rm = TRUE), .groups = "drop"),
+    by = "mutation"
+  ) %>%
+  mutate(`Isolates, n (%)` = sprintf("%d (%.1f%%)", n_isolates, 100 * n_isolates / n_geno)) %>%
+  select(Gene = gene, Substitution = substitution, `Isolates, n (%)`,
+         `Of which phenotypically resistant, n` = n_resistant) %>%
+  arrange(Gene, Substitution)
+
+tableS14 %>%
+  knitr::kable(format = "html", booktabs = TRUE,
+    caption = paste0(
+      "Table S14: Substitutions in the quinolone resistance-determining regions (QRDR) of gyrA and grlA (parC) detected among the MRSA isolates, and the number of isolates carrying each substitution that were phenotypically resistant to at least one fluoroquinolone. Substitutions were identified with AMRFinderPlus v4.2.7 (database version 2026-10-29.1)."
+    )) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left",
+                            bootstrap_options = c("striped", "condensed"))
+
+# cross-tabulation quoted in the Results
+qrdr_vs_pheno <- fq_pheno %>%
+  mutate(qrdr = Sample %in% qrdr_long$Sample[qrdr_long$gene %in% c("gyrA", "parC")]) %>%
+  dplyr::count(fluoroquinolone, qrdr)
+print(qrdr_vs_pheno)
+
+#Optional save
+#write.csv(tableS14, "./tables/TableS14.csv", row.names = FALSE)
+```
+
+## 10.4 Phenotype vs genotype
+
+Compares the phenotypic resistance call with ARG carriage for each isolate and antimicrobial class. Because many of the detected ARGs are chromosomal intrinsic genes present in almost every genome, the comparison is run twice: once with all ARGs and once including only the ARGs predictive of phenotypic resistance.
+
+### 10.4.1 Aggregate phenotype and genotype by class
+
+```{r gp-build, message=FALSE, warning=FALSE, eval=TRUE}
+# Phenotype: one row per isolate x class. The compound drug classes are split here, so trimethoprim-sulfamethoxazole contributes to both the sulfonamide and the diaminopyrimidine class.
+pheno_class <- pheno_drug %>%
+  left_join(drug_class, by = "drug") %>%
+  separate_rows(antibiotic_class, sep = "_") %>%
+  mutate(antibiotic_class = trimws(antibiotic_class)) %>%
+  group_by(Sample_date, Source, ST, SCCmec, spa, antibiotic_class) %>%
+  summarise(
+    n_informative = sum(SIR %in% c("S", "I", "R")),
+    phenotype = case_when(
+      n_informative == 0            ~ "ND",   # all drugs returned X or nothing
+      any(SIR == "R", na.rm = TRUE) ~ "R",
+      any(SIR == "I", na.rm = TRUE) ~ "I",
+      TRUE                          ~ "S"
+    ),
+    drugs_detail = paste(paste0(drug, "=", coalesce(SIR, "-")), collapse = "; "),
+    .groups = "drop"
+  )
+
+#Genotype: reuse the long ARG table from 5.3.4, which already carries the class assignment and the predictive flag from arg_class
+geno_class <- arg_data_long_all_classes %>%
+  transmute(
+    Sample_date      = Sample,
+    antibiotic_class = trimws(Class),
+    Gene,
+    predictive = tolower(trimws(.data[[pred_col]])) %in% c("y", "yes", "true")
+  )
+
+## Comparison under the two gene sets
+gene_sets <- c("All ARGs" = "all", "Excluding non-predictive genes" = "predictive")
+
+gp <- purrr::imap_dfr(gene_sets, function(mode, label) {
+  g <- geno_class
+  if (mode == "predictive") g <- dplyr::filter(g, predictive)
+  g <- g %>%
+    group_by(Sample_date, antibiotic_class) %>%
+    summarise(genes_detected = paste(sort(unique(Gene)), collapse = ", "),
+              .groups = "drop") %>%
+    mutate(genotype = TRUE)
+  
+  pheno_class %>%
+    left_join(g, by = c("Sample_date", "antibiotic_class")) %>%
+    mutate(gene_set = label,
+           genotype = coalesce(genotype, FALSE),
+           genes_detected = coalesce(genes_detected, ""))
+}) %>%
+  mutate(
+    agreement = case_when(
+      phenotype == "ND"                      ~ "not comparable",
+      phenotype == "R" & genotype            ~ "both resistant",
+      phenotype %in% c("S", "I") & !genotype ~ "both susceptible",
+      phenotype %in% c("S", "I") & genotype  ~ "gene only",
+      TRUE                                   ~ "phenotype only"
+    ),
+    Class = recode(antibiotic_class, !!!class_labels)
+  )
+
+gp %>% dplyr::count(gene_set, agreement) %>% print()
+```
+
+### 10.4.2 Concordance per isolate (tabS15)
+
+```{r tabS15-concordance, message=FALSE, warning=FALSE, eval=TRUE}
+gene_set_main <- "Excluding non-predictive genes"
+
+# classes that are comparable in at least one isolate
+comparable_classes <- gp %>%
+  filter(agreement != "not comparable") %>%
+  distinct(antibiotic_class) %>%
+  pull(antibiotic_class)
+
+concordance_table <- gp %>%
+  filter(gene_set == gene_set_main, antibiotic_class %in% comparable_classes) %>%
+  mutate(cell = paste0(if_else(genotype, "gene+", "gene-"), " / ", phenotype)) %>%
+  select(Sample_date, Source, ST, SCCmec, spa, Class, cell) %>%
+  pivot_wider(names_from = Class, values_from = cell) %>%
+  arrange(Source, suppressWarnings(as.numeric(ST)), Sample_date)
+
+concordance_table %>%
+  knitr::kable(
+    format = "html", booktabs = TRUE,
+    caption = paste0(
+      "Table S15: Concordance between antimicrobial resistance gene carriage and phenotypic susceptibility for each MRSA isolate and antibiotic class. Cells give gene presence (gene+ or gene-) and the phenotypic call (R, I or S) for that class. Only genes whose presence is informative about phenotype are counted as genotypic resistance (Table S3). Classes with no corresponding drug on the BD Phoenix PMIC/ID-88 panel are not shown. Sequence type (ST), SCCmec type and spa type are given for each isolate."
+    )
+  ) %>%
+  kableExtra::kable_styling(full_width = FALSE, position = "left",
+                            bootstrap_options = c("striped", "condensed"),
+                            font_size = 10) %>%
+  kableExtra::scroll_box(width = "100%")
+
+#Optional save
+#write.csv(concordance_table, "./tables/TableS15.csv", row.names = FALSE)
+```
+
+### 10.4.3 Concordance figure (figS6)
+
+```{r fig:figureS6, fig.cap = "Figure S6: Agreement between antimicrobial resistance gene (ARG) carriage and phenotypic susceptibility by antibiotic class. Each isolate contributes one observation per class, classified as: i) carrying a gene and phenotypically resistant (both resistant), ii) carrying no gene and phenotypically susceptible (both susceptible), iii) carrying a gene without phenotypic resistance (gene only), and iv) phenotypically resistant without a detected gene (phenotype only). Isolates for which the class could not be assessed, because every drug of that class returned no interpretation, are shown as “not comparable”. Panel A displays results considering all detected ARGs. Panel B displays results excluding genes whose presence is not informative about phenotype (Table S3). Percentages give overall agreement among the comparable isolates only.", fig.height=6.2, fig.width=11, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+conc_levels <- c("both resistant", "both susceptible", "gene only",
+                 "phenotype only", "not comparable")
+conc_colors <- c("both resistant"   = "#D55E00",
+                 "both susceptible" = "#0072B2",
+                 "gene only"        = "#E69F00",
+                 "phenotype only"   = "#56B4E9",
+                 "not comparable"   = "#D9D9D9")
+
+classes_not_assessed <- c("nitrofuran", "rifamycin", "sulfonamide", "fosfomycin")
+
+gp_plot <- gp %>%
+  filter(!Class %in% c("Nitrofurans", "Rifamycins", "Sulfonamides", "Fosfomycin")) %>%
+  dplyr::count(gene_set, Class, agreement, name = "n") %>%
+  mutate(
+    agreement = factor(agreement, levels = conc_levels),
+    gene_set  = factor(gene_set, levels = names(gene_sets))
+  )
+
+# full bar length, for positioning the label
+gp_total <- gp_plot %>%
+  group_by(gene_set, Class) %>%
+  summarise(total = sum(n), .groups = "drop")
+
+# agreement is computed on the comparable isolates only
+gp_agree <- gp_plot %>%
+  filter(agreement != "not comparable") %>%
+  group_by(gene_set, Class) %>%
+  summarise(agree = 100 * sum(n[agreement %in% conc_levels[1:2]]) / sum(n),
+            .groups = "drop") %>%
+  right_join(gp_total, by = c("gene_set", "Class")) %>%
+  mutate(label = if_else(is.na(agree), "\u2014", paste0(round(agree), "%")))
+
+class_order_SZ <- rev(sort(unique(gp_plot$Class)))
+
+figureS6 <- ggplot(gp_plot, aes(x = n, y = factor(Class, levels = class_order_SZ),
+                                fill = agreement)) +
+  geom_col(width = 0.72) +
+  geom_text(aes(label = ifelse(n >= 5 & agreement != "not comparable", n, "")),
+            position = position_stack(vjust = 0.5), size = 2.8, color = "white") +
+  geom_text(data = gp_agree,
+            aes(x = total + 3, y = factor(Class, levels = class_order_SZ), label = label),
+            inherit.aes = FALSE, hjust = 0, size = 3.1) +
+  scale_fill_manual(
+    values = conc_colors,
+    labels = c("Both resistant", "Both susceptible", "Gene only",
+               "Phenotype only", "Not comparable"),
+    name = NULL
+  ) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.16))) +
+  facet_wrap(~ gene_set) +
+  labs(x = "Number of isolates", y = NULL) +
+  theme_bw() +
+  theme(
+    axis.text        = element_text(size = 10, color = "black"),
+    axis.title.x     = element_text(size = 12),
+    axis.line.x      = element_line(color = "black", linewidth = 0.4),
+    axis.ticks.y     = element_blank(),
+    strip.text       = element_text(size = 11.5, color = "black", hjust = 0),
+    strip.background = element_blank(),
+    panel.border     = element_blank(),
+    panel.grid       = element_blank(),
+    panel.spacing.x  = unit(1.2, "lines"),
+    legend.position  = "bottom",
+    legend.key       = element_blank()
+  ) +
+  guides(fill = guide_legend(nrow = 2))
+
+print(figureS6)
+
+#Optional save
+#ggsave("./figures/FigureS6.pdf", plot = figureS6, width = 11, height = 6.2, units = "in")
+```
+
+## 10.5 Resistance and virulence by sequence type (fig2)
+
+Assembles the main-text figure: per-gene carriage by source, per-ST genotypic and phenotypic resistance side by side, and carriage of key virulence factors across the same sequence types. Row labels give the predominant SCCmec and spa type of each ST, addressing the request to describe resistance with respect to ST-SCCmec-spa background.
+
+```{r fig2-panels, message=FALSE, warning=FALSE, eval=TRUE}
+min_isolates_main <- 5
+gene_set_used     <- "Excluding non-predictive genes"
+classes_drop      <- c("Nitrofurans", "Rifamycins", "Sulfonamides", "Fosfomycin")
+
+## Text sizes for all three panels (pt, except txt_cell which is in mm) -------
+# Raise these to make text larger; the plotting area shrinks to make room.
+txt_axis         <- 11    # axis tick labels (genes, classes, ST rows, VF categories)
+txt_title        <- 12    # axis titles
+txt_strip        <- 10    # panel A facet strips (class names)
+txt_legend_title <- 10
+txt_legend       <- 9
+txt_cell         <- 3.0   # numbers inside heatmap cells (mm; 3.0 mm ~ 8.5 pt)
+
+## Genotype groups: major STs only, with their predominant SCCmec and spa -----
+# Panels B and C show one row per ST represented by at least min_isolates_main
+# isolates, plus a final pooled row holding every remaining isolate, so that the
+# panels still account for the whole collection.
+all_isolates <- gp %>%
+  filter(gene_set == gene_set_used) %>%
+  distinct(Sample_date, Source, ST, SCCmec, spa) %>%
+  mutate(
+    ST_lab = if_else(is.na(ST) | trimws(ST) == "" |
+                       tolower(trimws(ST)) %in% c("na", "n/a", "failed"),
+                     NA_character_, paste0("ST", trimws(ST)))
+  )
+
+main_sts <- all_isolates %>%
+  filter(!is.na(ST_lab)) %>%
+  dplyr::count(ST_lab) %>%
+  filter(n >= min_isolates_main) %>%
+  pull(ST_lab)
+
+pooled_lab <- "All others"
+
+isolate_groups <- all_isolates %>%
+  mutate(group = if_else(!is.na(ST_lab) & ST_lab %in% main_sts,
+                         ST_lab, pooled_lab))
+
+message(sprintf("Panels B and C: %d ST rows plus '%s' (%d isolates), %d in total",
+                length(main_sts), pooled_lab,
+                sum(isolate_groups$group == pooled_lab), nrow(all_isolates)))
+
+mode_of <- function(x) {
+  x <- x[!is.na(x) & trimws(x) != "" & !tolower(trimws(x)) %in% c("na", "n/a")]
+  if (length(x) == 0) return("na")
+  names(sort(table(x), decreasing = TRUE))[1]
+}
+
+st_rows <- isolate_groups %>%
+  group_by(group) %>%
+  summarise(
+    n      = dplyr::n(),
+    n_c    = sum(Source == "clinics"),
+    n_w    = sum(Source == "wastewater"),
+    sccmec = mode_of(SCCmec),
+    spa_t  = mode_of(spa),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    pooled = group == pooled_lab,
+    # the pooled row mixes STs, so it carries no SCCmec or spa type
+    label  = if_else(pooled,
+                     sprintf("%s  (n = %d; C %d / W %d)", group, n, n_c, n_w),
+                     sprintf("%s \u00b7 %s \u00b7 %s  (n = %d; C %d / W %d)",
+                             group, sccmec, spa_t, n, n_c, n_w))
+  ) %>%
+  arrange(pooled, desc(n), group)
+
+## Panel A - gene carriage by source, one row of panels ----------------------
+panelA <- gene_counts_by_source_all %>%
+  ggplot(aes(x = Gene, y = Proportion, fill = Source)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.65) +
+  scale_fill_manual(values = custom_colors_friendly,
+                    labels = c(clinics = "Clinics", wastewater = "Wastewater"),
+                    name = NULL) +
+  scale_y_continuous(limits = c(0, 100), expand = expansion(mult = c(0, 0.02))) +
+  facet_grid(~ Class, scales = "free_x", space = "free_x") +
+  labs(x = NULL, y = "Isolates carrying\nthe gene (%)") +
+  theme_bw() +
+  theme(
+    axis.text.x      = element_text(angle = 45, hjust = 1, size = txt_axis,
+                                    face = "bold.italic", color = "black"),
+    axis.text.y      = element_text(size = txt_axis, face = "bold", color = "black"),
+    axis.title.y     = element_text(size = txt_title, face = "bold"),
+    strip.text.x     = element_text(angle = 90, hjust = 0, size = txt_strip,
+                                    face = "bold", color = "black"),
+    strip.background = element_rect(fill = "grey95", color = "black", linewidth = 0.3),
+    panel.grid       = element_blank(),
+    panel.spacing.x  = unit(0.12, "lines"),
+    legend.position      = "top",
+    legend.justification = "right",
+    legend.direction     = "horizontal",
+    legend.text          = element_text(size = txt_legend, face = "bold"),
+    legend.background    = element_blank(),
+    legend.margin        = margin(0, 0, 0, 0)
+  )
+
+## Panel B - resistance class by ST, genotype vs phenotype -------------------
+cells <- gp %>%
+  filter(gene_set == gene_set_used, !Class %in% classes_drop) %>%
+  inner_join(isolate_groups %>% select(Sample_date, group), by = "Sample_date") %>%
+  group_by(group, Class) %>%
+  summarise(
+    n_iso     = dplyr::n(),
+    n_geno    = sum(genotype),
+    pct_geno  = 100 * mean(genotype),
+    n_cmp     = sum(phenotype %in% c("S", "I", "R")),
+    n_R       = sum(phenotype == "R"),
+    pct_pheno = if_else(n_cmp > 0, 100 * n_R / n_cmp, NA_real_),
+    .groups = "drop"
+  ) %>%
+  left_join(st_rows %>% select(group, label), by = "group") %>%
+  mutate(
+    y = match(label, rev(st_rows$label)),
+    x = match(Class, sort(unique(Class))),
+    # blank the label when the value is zero, and switch to white text on dark fills
+    lab_geno  = ifelse(round(pct_geno) == 0, "", as.character(round(pct_geno))),
+    lab_pheno = ifelse(is.na(pct_pheno) | round(pct_pheno) == 0, "",
+                       as.character(round(pct_pheno))),
+    col_geno  = ifelse(pct_geno > 55, "white", "grey20"),
+    col_pheno = ifelse(!is.na(pct_pheno) & pct_pheno > 55, "white", "grey20")
+  )
+
+## Check: panel B is in per cent, so reconcile it back to isolate counts -------
+# Left side: isolates resistant per class, summed over the ST rows of panel B.
+# Right side: isolates resistant to at least one drug of that class, straight
+# from pheno_drug, restricted to the same isolates. The columns must be identical.
+check_B <- cells %>%
+  group_by(Class) %>%
+  summarise(n_R_panelB = sum(n_R), n_cmp_panelB = sum(n_cmp), .groups = "drop") %>%
+  full_join(
+    pheno_drug %>%
+      filter(Sample_date %in% isolate_groups$Sample_date) %>%
+      left_join(drug_class, by = "drug") %>%
+      separate_rows(antibiotic_class, sep = "_") %>%
+      mutate(antibiotic_class = trimws(antibiotic_class)) %>%
+      group_by(Sample_date, antibiotic_class) %>%
+      summarise(any_R = any(SIR == "R", na.rm = TRUE),
+                informative = any(SIR %in% c("S", "I", "R")), .groups = "drop") %>%
+      group_by(antibiotic_class) %>%
+      summarise(n_R_drugs = sum(any_R), n_cmp_drugs = sum(informative),
+                .groups = "drop") %>%
+      mutate(Class = recode(antibiotic_class, !!!class_labels)) %>%
+      select(-antibiotic_class),
+    by = "Class"
+  ) %>%
+  mutate(ok = coalesce(n_R_panelB == n_R_drugs & n_cmp_panelB == n_cmp_drugs, NA))
+
+print(as.data.frame(check_B))
+
+class_levels_B <- sort(unique(cells$Class))
+
+# split each cell along the anti-diagonal: genotype top-left, phenotype bottom-right
+tri <- function(df, half) {
+  if (nrow(df) == 0) {
+    return(df %>% mutate(vx = numeric(0), vy = numeric(0), id = character(0)))
+  }
+  df %>% rowwise() %>% do({
+    d <- .
+    v <- if (half == "geno")
+      data.frame(vx = c(d$x - .5, d$x + .5, d$x - .5),
+                 vy = c(d$y + .5, d$y + .5, d$y - .5))
+    else
+      data.frame(vx = c(d$x + .5, d$x + .5, d$x - .5),
+                 vy = c(d$y + .5, d$y - .5, d$y - .5))
+    cbind(d, v, id = paste(d$x, d$y, half, sep = "_"))
+  }) %>% ungroup()
+}
+
+panelB <- ggplot() +
+  geom_polygon(data = tri(cells, "geno"),
+               aes(vx, vy, group = id, fill = pct_geno),
+               color = "white", linewidth = 0.5) +
+  scale_fill_gradient(low = "#F0F0F0", high = "#0C447C", limits = c(0, 100),
+                      name = "Genotypic\n(% carrying ARG)") +
+  new_scale_fill() +
+  geom_polygon(data = tri(filter(cells, !is.na(pct_pheno)), "pheno"),
+               aes(vx, vy, group = id, fill = pct_pheno),
+               color = "white", linewidth = 0.5) +
+  scale_fill_gradient(low = "#F0F0F0", high = "#993C1D", limits = c(0, 100),
+                      name = "Phenotypic\n(% resistant)") +
+  geom_polygon(data = tri(filter(cells, is.na(pct_pheno)), "pheno"),
+               aes(vx, vy, group = id), fill = "#BDBDBD",
+               color = "white", linewidth = 0.5) +
+  geom_text(data = cells, aes(x - 0.22, y + 0.20,
+                              label = lab_geno, colour = col_geno),
+            size = txt_cell, fontface = "bold") +
+  geom_text(data = filter(cells, !is.na(pct_pheno)),
+            aes(x + 0.22, y - 0.20, label = lab_pheno, colour = col_pheno),
+            size = txt_cell, fontface = "bold") +
+  scale_colour_identity() +
+  scale_x_continuous(breaks = seq_along(class_levels_B), labels = class_levels_B,
+                     expand = expansion(add = 0.02)) +
+  scale_y_continuous(breaks = seq_along(st_rows$label), labels = rev(st_rows$label),
+                     expand = expansion(add = 0.02)) +
+  coord_fixed(ratio = 0.7) + labs(x = NULL, y = NULL) +
+  theme_bw() +
+  theme(
+    axis.text.x  = element_text(angle = 45, hjust = 1, size = txt_axis,
+                                face = "bold", color = "black"),
+    axis.text.y  = element_text(size = txt_axis, face = "bold", color = "black"),
+    axis.ticks   = element_blank(),
+    panel.border = element_blank(),
+    panel.grid   = element_blank(),
+    legend.position = "bottom",
+    legend.title = element_text(size = txt_legend_title, face = "bold"),
+    legend.text  = element_text(size = txt_legend, face = "bold"),
+    legend.key.height = unit(0.3, "cm"),
+    legend.key.width  = unit(0.8, "cm")
+  )
+
+## Panel C - virulence factor categories by ST -------------------------------
+# uses the VF categories defined in 6.1, with the both-genes rule kept for PVL
+vf_pvl <- vf_long %>%
+  filter(Gene %in% c("lukF-PV", "lukS-PV")) %>%
+  group_by(Sample, Source) %>%
+  summarise(Present = all(Present), .groups = "drop") %>%
+  mutate(`VF category` = "Panton-Valentine leukocidin")
+
+vf_cat <- vf_long %>%
+  filter(!`VF category` %in% c("Other virulence factors",
+                               "Panton-Valentine leukocidin")) %>%
+  group_by(Sample, Source, `VF category`) %>%
+  summarise(Present = any(Present, na.rm = TRUE), .groups = "drop") %>%
+  bind_rows(vf_pvl %>% select(Sample, Source, `VF category`, Present))
+# drop the near-ubiquitous haemolysins if the panel looks flat:
+# vf_cat <- vf_cat %>% filter(`VF category` != "Hemolysins")
+
+vf_levels <- intersect(category_order, unique(vf_cat$`VF category`))
+
+panelC_data <- vf_cat %>%
+  inner_join(isolate_groups %>% select(Sample_date, group),
+             by = c("Sample" = "Sample_date")) %>%
+  group_by(group, `VF category`) %>%
+  summarise(pct = 100 * mean(Present), .groups = "drop") %>%
+  left_join(st_rows %>% select(group, label), by = "group") %>%
+  mutate(
+    `VF category` = factor(`VF category`, levels = vf_levels),
+    label    = factor(label, levels = rev(st_rows$label)),
+    lab_text = ifelse(round(pct) == 0, "", as.character(round(pct))),
+    lab_col  = ifelse(pct > 55, "white", "grey20")
+  )
+
+panelC <- ggplot(panelC_data, aes(`VF category`, label, fill = pct)) +
+  geom_tile(color = "white", linewidth = 0.5) +
+  geom_text(aes(label = lab_text, colour = lab_col),
+            size = txt_cell, fontface = "bold") +
+  scale_colour_identity() +
+  scale_fill_gradient(low = "#F0F0F0", high = "#0F6E56", limits = c(0, 100),
+                      name = "Isolates carrying\nthe VF (%)") +
+  coord_fixed(ratio = 0.7) + labs(x = NULL, y = NULL) +
+  theme_bw() +
+  theme(
+    axis.text.x  = element_text(angle = 45, hjust = 1, size = txt_axis,
+                                face = "bold", color = "black"),
+    axis.text.y  = element_blank(),
+    axis.ticks   = element_blank(),
+    panel.border = element_blank(),
+    panel.grid   = element_blank(),
+    legend.position = "bottom",
+    legend.title = element_text(size = txt_legend_title, face = "bold"),
+    legend.text  = element_text(size = txt_legend, face = "bold"),
+    legend.key.height = unit(0.3, "cm"),
+    legend.key.width  = unit(0.8, "cm")
+  )
+```
+
+```{r fig:figure2-combined, fig.cap = "Figure 2: Antimicrobial resistance and virulence in MRSA isolates from clinical and wastewater sources. (A) Proportion of isolates from each source carrying each antimicrobial resistance gene, grouped by antibiotic class; only genes whose presence is informative about phenotype are shown (see Table S3). (B) For each sequence type and antibiotic class, the percentage of isolates carrying at least one such resistance gene (upper-left triangle) and the percentage phenotypically resistant on the BD Phoenix PMIC/ID-88 panel (lower-right triangle); grey indicates classes for which no interpretation was returned. (C) Percentage of isolates of each sequence type carrying key virulence factors; PVL denotes carriage of both lukF-PV and lukS-PV at >=80% identity. Row labels give the sequence type with its predominant SCCmec and spa type, the number of isolates, and the split between clinical (C) and wastewater (W) sources. Panels B and C show one row per sequence type represented by at least five isolates; all remaining isolates, including those for which no sequence type could be assigned, are pooled in the final row, which therefore carries no SCCmec or spa type. *AAC(6')-APH(2'') refers to the bifunctional aminoglycoside-modifying enzyme AAC(6')-Ie-APH(2'')-Ia.", fig.height=11, fig.width=14, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+figure2_combined <- panelA / (panelB | panelC) +
+  plot_layout(heights = c(1, 1.5)) +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 14, face = "bold"))
+
+print(figure2_combined)
+
+#Optional save
+#ggsave("./figures/Figure2.pdf", plot = figure2_combined, width = 14, height = 11, units = "in")
+```
+
+## 10.6 Per-isolate overview (figS7)
+
+Full per-isolate view for the supplementary material: every isolate is one row, grouped by source and sequence type, with the phenotypic call and the resistance gene carriage of each antibiotic class side by side and the virulence factors on the right. Only presence is inked, so susceptible isolates and undetected genes stay blank.
+
+```{r figS7-build, message=FALSE, warning=FALSE, eval=TRUE}
+## Settings -------------------------------------------------------------------
+# classes with no drug on the BD Phoenix PMIC/ID-88 panel, or for which no
+# interpretation was returned, carry no information here
+classes_excl <- c("nitrofuran", "rifamycin", "sulfonamide", "fosfomycin",
+                  "nucleoside", "phenicol", "streptogramin")
+
+fill_levels <- c("Phenotypically resistant", "Phenotypically intermediate",
+                 "Resistance gene present", "Virulence factor present")
+fill_colors <- c("Phenotypically resistant"    = "#D55E00",
+                 "Phenotypically intermediate" = "#E69F00",
+                 "Resistance gene present"     = "#0C447C",
+                 "Virulence factor present"    = "#0F6E56")
+
+## Rows: one per isolate, grouped by source and ST ----------------------------
+iso_rows <- gp %>%
+  filter(gene_set == gene_set_used) %>%
+  distinct(Sample_date, Source, ST) %>%
+  mutate(
+    ST_num = suppressWarnings(as.numeric(ST)),
+    ST_lab = if_else(is.na(ST_num), "ST na", paste0("ST", ST_num)),
+    Source = factor(Source, levels = c("clinics", "wastewater"),
+                    labels = c("Clinics", "Wastewater"))
+  ) %>%
+  arrange(Source, ST_num, Sample_date)
+
+# ST strips ordered numerically, untyped isolates last
+st_order <- iso_rows %>% distinct(ST_lab, ST_num) %>% arrange(ST_num) %>% pull(ST_lab)
+
+iso_rows <- iso_rows %>%
+  mutate(
+    ST_lab      = factor(ST_lab, levels = st_order),
+    Sample_date = factor(Sample_date, levels = rev(unique(Sample_date)))
+  )
+
+## Phenotype spine: one column per class --------------------------------------
+spine_tiles <- gp %>%
+  filter(gene_set == gene_set_used, !antibiotic_class %in% classes_excl) %>%
+  transmute(
+    Sample_date, block = Class, column = "phenotype",
+    value = case_when(phenotype == "R" ~ "Phenotypically resistant",
+                      phenotype == "I" ~ "Phenotypically intermediate",
+                      TRUE             ~ NA_character_)
+  )
+
+## Gene columns: predictive ARGs, one column per class they act on ------------
+# a gene assigned to several classes appears under each of them, so that every
+# gene sits next to the phenotype it is meant to explain
+geno_tiles_src <- arg_data_long_all_classes %>%
+  transmute(
+    Sample_date = Sample,
+    cls         = trimws(Class),
+    Gene,
+    predictive  = tolower(trimws(.data[[pred_col]])) %in% c("y", "yes", "true")
+  ) %>%
+  filter(predictive) %>%
+  separate_rows(cls, sep = "_") %>%
+  mutate(cls = trimws(cls)) %>%
+  filter(!cls %in% classes_excl) %>%
+  distinct(Sample_date, cls, Gene)
+
+gene_tiles <- tidyr::expand_grid(
+  Sample_date = levels(iso_rows$Sample_date),
+  geno_tiles_src %>% distinct(cls, Gene)
+) %>%
+  left_join(geno_tiles_src %>% mutate(detected = TRUE),
+            by = c("Sample_date", "cls", "Gene")) %>%
+  transmute(
+    Sample_date,
+    block  = recode(cls, !!!class_labels),
+    column = Gene,
+    value  = if_else(coalesce(detected, FALSE), "Resistance gene present",
+                     NA_character_)
+  )
+
+## Virulence factor columns ---------------------------------------------------
+# categories as defined in 6.1, with the both-genes rule kept for PVL
+vf_pvl <- vf_long %>%
+  filter(Gene %in% c("lukF-PV", "lukS-PV")) %>%
+  group_by(Sample) %>%
+  summarise(Present = all(Present), .groups = "drop") %>%
+  mutate(`VF category` = "Panton-Valentine leukocidin")
+
+vf_tiles <- vf_long %>%
+  filter(!`VF category` %in% c("Other virulence factors",
+                               "Panton-Valentine leukocidin")) %>%
+  group_by(Sample, `VF category`) %>%
+  summarise(Present = any(Present, na.rm = TRUE), .groups = "drop") %>%
+  bind_rows(vf_pvl) %>%
+  transmute(
+    Sample_date = Sample,
+    block       = "Virulence factors",
+    column      = `VF category`,
+    value       = if_else(Present, "Virulence factor present", NA_character_)
+  )
+
+## Assemble -------------------------------------------------------------------
+tiles <- bind_rows(spine_tiles, gene_tiles, vf_tiles) %>%
+  filter(Sample_date %in% levels(iso_rows$Sample_date)) %>%
+  inner_join(iso_rows %>% select(Sample_date, Source, ST_lab),
+             by = "Sample_date")
+
+# column order: inside each class the phenotype spine first, then its genes;
+# the block is pasted into the id so the same gene can sit in several classes
+block_order <- c(setdiff(sort(unique(spine_tiles$block)), "Virulence factors"),
+                 "Virulence factors")
+
+col_levels <- tiles %>%
+  distinct(block, column) %>%
+  mutate(block = factor(block, levels = block_order),
+         is_spine = column == "phenotype") %>%
+  arrange(block, desc(is_spine), column) %>%
+  mutate(col_id = paste(block, column, sep = "|")) %>%
+  pull(col_id)
+
+tiles <- tiles %>%
+  mutate(
+    block  = factor(block, levels = block_order),
+    col_id = factor(paste(block, column, sep = "|"), levels = col_levels),
+    value  = factor(value, levels = fill_levels)
+  )
+
+figureS7 <- ggplot(tiles, aes(x = col_id, y = Sample_date)) +
+  # blank background so absent genes and susceptible isolates stay white
+  geom_tile(fill = "#FCFCFC", color = "#EDEDED", linewidth = 0.25) +
+  geom_tile(data = filter(tiles, !is.na(value)), aes(fill = value),
+            color = "white", linewidth = 0.25) +
+  scale_fill_manual(values = fill_colors, breaks = fill_levels,
+                    na.translate = FALSE, name = NULL) +
+  scale_x_discrete(labels = function(x) sub("^.*\\|", "", x), expand = c(0, 0)) +
+  scale_y_discrete(expand = c(0, 0)) +
+  facet_grid(Source + ST_lab ~ block, scales = "free", space = "free",
+             switch = "y") +
+  labs(x = NULL, y = NULL) +
+  guides(fill = guide_legend(nrow = 2, byrow = TRUE,
+                             override.aes = list(colour = "grey40",
+                                                 linewidth = 0.3))) +
+  theme_bw(base_size = 14) +
+  theme(
+    axis.text.x        = element_text(angle = 90, hjust = 1, vjust = 0.5,
+                                      size = 14, face = "bold", color = "black"),
+    axis.text.y        = element_text(size = 10, color = "black"),
+    axis.ticks         = element_blank(),
+    panel.border       = element_blank(),
+    panel.grid         = element_blank(),
+    panel.spacing.x    = unit(0.45, "lines"),
+    panel.spacing.y    = unit(0.18, "lines"),
+    strip.background   = element_rect(fill = "grey92", color = "grey60",
+                                      linewidth = 0.4),
+    strip.text.x       = element_text(angle = 90, hjust = 0, size = 13,
+                                      face = "bold", color = "black"),
+    strip.text.y.left  = element_text(angle = 0, size = 12,
+                                      face = "bold", color = "black"),
+    strip.placement    = "outside",
+    legend.position    = "bottom",
+    legend.key.size    = unit(0.6, "cm"),
+    legend.text        = element_text(size = 13, face = "bold"),
+    legend.margin      = margin(t = 6),
+    plot.margin        = margin(5, 5, 5, 5)
+  )
+```
+
+```{r fig:figureS7, fig.cap = "Figure S7: Per-isolate resistance phenotype, resistance gene carriage and virulence factor profile for all MRSA isolates. Each row is one isolate. Rows are grouped by source and sequence type (on the left). Within each antibiotic class, the first column gives the phenotypic call on the BD Phoenix PMIC/ID-88 panel (orange-red, resistant and yellow, intermediate) and the following columns give the antimicrobial resistance genes whose presence is informative about phenotype (dark blue, detected). Genes assigned to more than one class are shown under each of them. The block on the right gives the virulence factor categories detected in each isolate (green). Panton-Valentine leukocidin denotes carriage of both lukF-PV and lukS-PV at ≥80% identity. Classes with no corresponding drug on the panel, and fosfomycin, nitrofurans, rifamycins and sulfonamides, for which no interpretation was returned, are not shown.", fig.height=20, fig.width=16, fig.lp=NULL, warning=FALSE, message=FALSE, eval=TRUE}
+print(figureS7)
+
+#Optional save
+#ggsave("./figures/FigureS7.pdf", plot = figureS7, width = 16, height = 20, units = "in", limitsize = FALSE)
+```
